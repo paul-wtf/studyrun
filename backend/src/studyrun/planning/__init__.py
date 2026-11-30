@@ -139,7 +139,6 @@ async def current_fit(session: AsyncSession, settings: Settings, current: Curren
         current.today,
         current.course_end,
         current.plan,
-        current.pace_per_day,
         prefs.study_minutes_per_week,
         lambda minutes: pace_for_minutes(minutes, days, settings),
         current.uses_measured_pace,

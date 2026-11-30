@@ -41,6 +41,7 @@ class FitOut(BaseModel):
     course_end: date | None
     missing: list[str]
     late_attempts: list[str]
+    study_minutes_per_week: int
     needed_minutes_per_week: int | None
     needed_pace_per_day: float | None
     uses_measured_pace: bool
@@ -95,6 +96,7 @@ async def get_plan(session: Session, settings: AppSettings, now: Now) -> PlanOut
             course_end=fit.course_end,
             missing=fit.missing,
             late_attempts=fit.late_attempts,
+            study_minutes_per_week=fit.study_minutes_per_week,
             needed_minutes_per_week=fit.needed_minutes_per_week,
             needed_pace_per_day=fit.needed_pace_per_day,
             uses_measured_pace=fit.uses_measured_pace,
