@@ -8,7 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from studyrun.config import MAX_STUDY_MINUTES, MIN_STUDY_MINUTES, Settings
 from studyrun.models.db import Preferences
-from studyrun.planning import effective_course_end, local_today, semester_starts
+from studyrun.planning import (
+    effective_course_end,
+    latest_course_end,
+    local_today,
+    semester_starts,
+)
 from studyrun.routes.modules import Session
 from studyrun.routes.runs import AppSettings, Now
 from studyrun.study.target import get_preferences, new_per_study_day, pace_per_day
@@ -60,8 +65,11 @@ async def update_preferences(
         )
     if days is not None and not 1 <= days <= 7:
         raise HTTPException(422, "Die Lerntage müssen zwischen 1 und 7 liegen.")
-    if body.course_end is not None and body.course_end <= local_today(settings, now):
+    today = local_today(settings, now)
+    if body.course_end is not None and body.course_end <= today:
         raise HTTPException(422, "Das Lehrgangsende muss nach dem heutigen Tag liegen.")
+    if body.course_end is not None and body.course_end > latest_course_end(today):
+        raise HTTPException(422, "Das Lehrgangsende darf höchstens zehn Jahre entfernt liegen.")
     prefs = await get_preferences(session, settings)
     if minutes is not None:
         prefs.study_minutes_per_week = minutes

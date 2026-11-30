@@ -18,12 +18,17 @@ from studyrun.planning.planner import Plan, PlanSubject, plan
 from studyrun.study.target import get_preferences, pace_for_minutes
 
 SITTING_YEAR = timedelta(weeks=52)
+MAX_COURSE_YEARS = 10
 
 
 def _add_months(day: date, months: int) -> date:
     index = day.year * 12 + day.month - 1 + months
     year, month = divmod(index, 12)
     return date(year, month + 1, min(day.day, calendar.monthrange(year, month + 1)[1]))
+
+
+def latest_course_end(today: date) -> date:
+    return _add_months(today, 12 * MAX_COURSE_YEARS)
 
 
 def default_course_end(semesters: dict[str, date]) -> date | None:
@@ -45,11 +50,11 @@ def assumed_sittings(sittings: Sequence[date], course_end: date | None) -> list[
     months = {(d.year, d.month) for d in sittings}
     assumed: list[date] = []
     shift = SITTING_YEAR
-    while pattern[0] + shift <= course_end:
+    while course_end - pattern[0] >= shift:
         for sitting in pattern:
-            candidate = sitting + shift
-            if candidate > course_end:
+            if course_end - sitting < shift:
                 break
+            candidate = sitting + shift
             if (candidate.year, candidate.month) not in months:
                 months.add((candidate.year, candidate.month))
                 assumed.append(candidate)

@@ -91,6 +91,18 @@ async def test_course_end_must_lie_after_today(api, course_end):
     assert resp.json()["course_end"] == "2026-11-25"
 
 
+@pytest.mark.parametrize("course_end", ["2036-11-25", "9999-12-31"])
+async def test_course_end_lies_at_most_ten_years_ahead(api, course_end):
+    client, app = api
+    app.dependency_overrides[get_now] = lambda: datetime(2026, 11, 24, 12, tzinfo=UTC)
+    resp = await client.put("/api/preferences", json={"course_end": course_end})
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "Das Lehrgangsende darf höchstens zehn Jahre entfernt liegen."
+    assert (await client.get("/api/preferences")).json()["course_end"] is None
+    resp = await client.put("/api/preferences", json={"course_end": "2036-11-24"})
+    assert resp.json()["course_end"] == "2036-11-24"
+
+
 async def test_new_study_time_changes_the_plan_pace(api):
     client, app = api
     app.dependency_overrides[get_now] = lambda: datetime(2026, 11, 24, 12, tzinfo=UTC)

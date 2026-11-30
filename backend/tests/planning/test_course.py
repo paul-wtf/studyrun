@@ -71,3 +71,8 @@ def test_no_assumption_without_course_end_or_sittings():
 def test_assumed_sittings_skip_months_that_already_have_one():
     published = [date(2027, 2, 8), date(2028, 2, 6)]
     assert assumed_sittings(published, date(2029, 12, 31)) == [date(2029, 2, 4)]
+
+
+def test_assumed_sittings_stop_at_the_last_representable_day():
+    assumed = assumed_sittings([date(9997, 3, 15), date(9997, 9, 13)], date.max)
+    assert assumed == [date(9998, 3, 14), date(9998, 9, 12), date(9999, 3, 13), date(9999, 9, 11)]

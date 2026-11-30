@@ -1,10 +1,19 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from studyrun.deps import get_now
-from studyrun.models.db import Booklet, Chapter, ChapterStatus, Item, ItemKind, Module, Subject
+from studyrun.models.db import (
+    Booklet,
+    Chapter,
+    ChapterStatus,
+    Item,
+    ItemKind,
+    Module,
+    Preferences,
+    Subject,
+)
 
 IMPORT = {
     "semesters": {"3a": "2026-04-01", "4a": "2026-10-01", "5a": "2027-04-01"},
@@ -183,3 +192,16 @@ async def test_plan_assumes_sittings_and_reports_the_needed_study_time(api):
     await client.put("/api/preferences", json={"course_end": None})
     plan = (await client.get("/api/plan")).json()
     assert plan["fit"]["course_end"] == "2027-03-31"
+
+
+async def test_a_far_course_end_in_the_database_still_plans(api, db_session):
+    client, app = api
+    app.dependency_overrides[get_now] = lambda: datetime(2026, 11, 24, 12, tzinfo=UTC)
+    assert (await client.post("/api/subjects/import", json=IMPORT)).status_code == 200
+    resp = await client.put("/api/preferences", json={"course_end": "2028-09-30"})
+    assert resp.status_code == 200
+    await db_session.execute(update(Preferences).values(course_end=date(9999, 12, 31)))
+
+    resp = await client.get("/api/plan")
+    assert resp.status_code == 200
+    assert resp.json()["fit"]["course_end"] == "9999-12-31"
