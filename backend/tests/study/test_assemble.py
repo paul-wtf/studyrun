@@ -18,7 +18,9 @@ from studyrun.models.db import (
     Item,
     ItemKind,
     ItemStatus,
+    Preferences,
     ReviewState,
+    Run,
     Semester,
 )
 from studyrun.study.assemble import build_run
@@ -508,3 +510,84 @@ async def test_planned_sitting_inside_the_window_pulls_forward(db_session):
     )
 
     assert item_ids(await build_run(db_session, Settings(), NOW)) == [item.id]
+
+
+async def set_target(db_session, minutes: int, days: int) -> None:
+    db_session.add(Preferences(id=1, study_minutes_per_week=minutes, study_days_per_week=days))
+    await db_session.flush()
+
+
+async def unseen(db_session, ids) -> set[int]:
+    seen = set(await db_session.scalars(select(ReviewState.item_id)))
+    return set(ids) - seen
+
+
+async def target_five_library(db_session):
+    await set_target(db_session, 200, 7)
+    module = await make_module(db_session)
+    chapter = await make_chapter(db_session, module, 0, introduced_at=LONG_AGO)
+    later = await make_chapter(db_session, module, 1)
+    due = [await make_item(db_session, chapter, ItemKind.mc, due=LONG_AGO) for _ in range(2)]
+    fresh = [await make_item(db_session, chapter, ItemKind.true_false) for _ in range(5)]
+    for _ in range(3):
+        await make_item(db_session, later, ItemKind.cloze)
+    return module, later, due, fresh
+
+
+async def learn_new(db_session, ids, at=NOW) -> int:
+    new = await unseen(db_session, ids)
+    for item_id in new:
+        await record_review(db_session, item_id, Rating.Easy, at, correct=True, score=None)
+    return len(new)
+
+
+async def test_new_items_stop_at_the_daily_target(db_session):
+    _, later, due, fresh = await target_five_library(db_session)
+    await learn(db_session, [i.id for i in fresh[:3]])
+
+    ids = item_ids(await build_run(db_session, Settings(), NOW))
+    assert {i.id for i in due} <= set(ids)
+    assert await learn_new(db_session, ids) == 2
+
+    entries = await build_run(db_session, Settings(), NOW)
+    assert set(item_ids(entries)) == {i.id for i in due}
+    assert {"type": "intro", "chapter_id": later.id} not in entries
+
+
+async def test_unseen_free_item_respects_the_target(db_session):
+    await set_target(db_session, 200, 7)
+    chapter = await make_chapter(db_session, await make_module(db_session), introduced_at=LONG_AGO)
+    learned = [await make_item(db_session, chapter, ItemKind.mc) for _ in range(4)]
+    for kind in (ItemKind.mc, ItemKind.mc, ItemKind.free):
+        await make_item(db_session, chapter, kind)
+    await learn(db_session, [i.id for i in learned])
+
+    ids = item_ids(await build_run(db_session, Settings(), NOW))
+    assert len(await unseen(db_session, ids)) == 1
+
+
+async def test_new_items_return_after_berlin_midnight(db_session):
+    await target_five_library(db_session)
+    before = datetime(2026, 11, 23, 23, 30, tzinfo=BERLIN).astimezone(UTC)
+    after = datetime(2026, 11, 24, 0, 10, tzinfo=BERLIN).astimezone(UTC)
+    learned = 0
+    for _ in range(3):
+        learned += await learn_new(
+            db_session, item_ids(await build_run(db_session, Settings(), before)), before
+        )
+    assert learned == 5
+
+    assert await unseen(db_session, item_ids(await build_run(db_session, Settings(), after)))
+
+
+async def test_subject_and_daily_runs_share_the_target(db_session):
+    module, _, _, fresh = await target_five_library(db_session)
+    subject = await make_subject(db_session, "Fach", modules=(module,))
+    await learn(db_session, [i.id for i in fresh[:2]])
+    daily = item_ids(await build_run(db_session, Settings(), NOW))
+    db_session.add(Run(local_date=TODAY, entries=[{"type": "item", "item_id": i} for i in daily]))
+    await db_session.flush()
+    assert len(await unseen(db_session, daily)) == 3
+
+    run = item_ids(await build_run(db_session, Settings(), NOW, subject_id=subject.id))
+    assert not await unseen(db_session, run)

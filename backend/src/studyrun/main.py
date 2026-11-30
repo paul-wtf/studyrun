@@ -17,6 +17,7 @@ from studyrun.routes import (
     mock,
     modules,
     plan,
+    preferences,
     progress,
     runs,
     subjects,
@@ -57,6 +58,7 @@ def create_app() -> FastAPI:
     api.include_router(plan.router)
     api.include_router(mock.router)
     api.include_router(progress.router)
+    api.include_router(preferences.router)
     app.include_router(api)
     return app
 

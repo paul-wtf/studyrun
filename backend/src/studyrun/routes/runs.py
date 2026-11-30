@@ -31,6 +31,7 @@ from studyrun.study.answers import check_objective, public_view
 from studyrun.study.assemble import build_run
 from studyrun.study.grading import grade_free
 from studyrun.study.scheduling import rating_for_objective, rating_for_score, record_review
+from studyrun.study.target import get_preferences, new_per_study_day, today_new_count
 
 router = APIRouter()
 
@@ -138,6 +139,8 @@ class RunOut(BaseModel):
     subject_id: int | None
     subject_name: str | None
     entries: list[EntryOut]
+    today_new: int
+    target_new: int
 
 
 class CurrentRunOut(BaseModel):
@@ -180,6 +183,8 @@ class RunSummaryOut(BaseModel):
     correct: int
     chapters_introduced: list[str]
     due_tomorrow: int
+    today_new: int
+    target_new: int
 
 
 def pdf_link(booklet_id: int, page: int) -> str:
@@ -214,7 +219,14 @@ async def _subject(session: AsyncSession, subject_id: int | None) -> Subject | N
     return subject
 
 
-async def _run_out(session: AsyncSession, run: Run) -> RunOut:
+async def _today(session: AsyncSession, settings: Settings, now: datetime) -> dict[str, int]:
+    return {
+        "today_new": await today_new_count(session, settings, now),
+        "target_new": new_per_study_day(await get_preferences(session, settings), settings),
+    }
+
+
+async def _run_out(session: AsyncSession, settings: Settings, now: datetime, run: Run) -> RunOut:
     chapter_ids = [e["chapter_id"] for e in run.entries if e["type"] == "intro"]
     item_ids = [e["item_id"] for e in run.entries if e["type"] == "item"]
     chapters = {
@@ -275,6 +287,7 @@ async def _run_out(session: AsyncSession, run: Run) -> RunOut:
         subject_id=run.subject_id,
         subject_name=None if subject is None else subject.name,
         entries=entries,
+        **await _today(session, settings, now),
     )
 
 
@@ -300,7 +313,7 @@ async def current_run(
 ) -> CurrentRunOut:
     await _subject(session, subject_id)
     run = await _unfinished_run(session, settings, now, subject_id)
-    return CurrentRunOut(run=None if run is None else await _run_out(session, run))
+    return CurrentRunOut(run=None if run is None else await _run_out(session, settings, now, run))
 
 
 @router.get("/runs/open")
@@ -338,12 +351,13 @@ async def start_run(
                 subject_id=subject_id,
                 subject_name=None if subject is None else subject.name,
                 entries=[],
+                **await _today(session, settings, now),
             )
         local_date = now.astimezone(ZoneInfo(settings.timezone)).date()
         run = Run(local_date=local_date, subject_id=subject_id, entries=entries, created_at=now)
         session.add(run)
         await session.flush()
-    return await _run_out(session, run)
+    return await _run_out(session, settings, now, run)
 
 
 @router.post("/runs/{run_id}/entries/{n}/ack")
@@ -490,4 +504,5 @@ async def finish(run_id: int, session: Session, settings: AppSettings, now: Now)
         correct=sum(1 for e in items if e.get("correct")),
         chapters_introduced=[titles[i] for i in chapter_ids if i in titles],
         due_tomorrow=min(due_count or 0, settings.run_review_cap),
+        **await _today(session, settings, now),
     )
