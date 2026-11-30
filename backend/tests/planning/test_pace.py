@@ -84,7 +84,7 @@ async def test_study_days_are_berlin_days(db_session, chapter):
         await answer(db_session, chapter, day(n + 1))
     await answer(db_session, chapter, datetime(2026, 11, 23, 23, 30, tzinfo=UTC))
 
-    assert await measured_pace(db_session, Settings(), NOW) == pytest.approx(7 / 28)
+    assert await measured_pace(db_session, Settings(), NOW) == pytest.approx(7 / 7)
 
 
 async def test_falls_back_when_nothing_new_was_learned(db_session, chapter):
@@ -98,3 +98,11 @@ async def test_fallback_is_never_zero(db_session, chapter):
     db_session.add(Preferences(id=1, study_minutes_per_week=60, study_days_per_week=7))
     await db_session.flush()
     assert await measured_pace(db_session, Settings(), NOW) == pytest.approx(1.0)
+
+
+async def test_young_history_divides_by_its_age(db_session, chapter):
+    for n in (0, 1, 2, 3, 5, 7, 9):
+        for _ in range(17):
+            await answer(db_session, chapter, day(n))
+
+    assert await measured_pace(db_session, Settings(), NOW) == pytest.approx(7 * 17 / 10)

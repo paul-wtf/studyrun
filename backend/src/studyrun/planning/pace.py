@@ -34,5 +34,9 @@ async def measured_pace(session: AsyncSession, settings: Settings, now: datetime
         .where(first_seen.c.at >= start, first_seen.c.at < end)
     )
     if (study_days or 0) >= MIN_STUDY_DAYS and learned:
-        return learned / WINDOW_DAYS
+        first_log = await session.scalar(select(func.min(ReviewLog.answered_at)))
+        tz = ZoneInfo(settings.timezone)
+        first_log_day = (first_log or now).astimezone(tz).date()
+        age = (now.astimezone(tz).date() - first_log_day).days + 1
+        return learned / min(WINDOW_DAYS, age)
     return pace_per_day(await get_preferences(session, settings), settings)
