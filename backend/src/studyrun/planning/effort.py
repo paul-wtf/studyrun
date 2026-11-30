@@ -76,7 +76,7 @@ async def _items_per_booklet(session: AsyncSession) -> float:
         .where(Chapter.booklet_id.in_(finished))
         .group_by(Chapter.booklet_id)
     )
-    counts = [count for _, count in rows]
+    counts = [count for _, count in rows if count > 0]
     return sum(counts) / len(counts) if counts else FALLBACK_ITEMS_PER_BOOKLET
 
 

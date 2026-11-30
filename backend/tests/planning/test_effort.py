@@ -171,6 +171,22 @@ async def test_estimate_uses_the_mean_of_finished_booklets(db_session):
     assert await effort(db_session, with_material) == complete(3 + 3 + 20 + 2 * 2, booklets=4)
 
 
+async def test_finished_booklets_without_active_items_do_not_count(db_session):
+    subject = await make_subject(db_session)
+    empty = await make_chapter(
+        db_session, await make_booklet(db_session, subject), 0, ChapterStatus.ready
+    )
+    await make_item(db_session, empty, None, ItemStatus.deleted)
+    assert (await estimate_basis(db_session)).items_per_booklet == 200
+
+    full = await make_chapter(
+        db_session, await make_booklet(db_session, subject), 0, ChapterStatus.ready
+    )
+    for _ in range(4):
+        await make_item(db_session, full)
+    assert (await estimate_basis(db_session)).items_per_booklet == 4
+
+
 async def test_expected_booklets_beyond_the_uploaded_ones_are_estimated(db_session):
     partial = await make_subject(db_session, "Teilweise", expected=3)
     booklet = await make_booklet(db_session, partial)
