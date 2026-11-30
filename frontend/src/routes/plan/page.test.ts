@@ -39,6 +39,19 @@ describe('plan page', () => {
     expect(screen.getByText(/3,5 neue Fragen pro Tag\./)).toBeInTheDocument();
   });
 
+  it('says so when the plan uses the measured pace instead of the study time', async () => {
+    mockApi({ 'GET /api/plan': PLAN, 'GET /api/subjects': SUBJECTS, 'GET /api/progress': PROGRESS, 'GET /api/preferences': PREFS });
+    render(Page);
+    expect(await screen.findByText(/Der Plan rechnet mit deinem gemessenen Tempo/)).toBeInTheDocument();
+  });
+
+  it('stays quiet about the pace source when the plan follows the study time', async () => {
+    mockApi({ 'GET /api/plan': { ...PLAN, pace_per_day: 9.7 }, 'GET /api/subjects': SUBJECTS, 'GET /api/progress': PROGRESS, 'GET /api/preferences': PREFS });
+    render(Page);
+    await screen.findByText(/9,7 neue Fragen pro Tag\./);
+    expect(screen.queryByText(/gemessenen Tempo/)).not.toBeInTheDocument();
+  });
+
   it('shows the coming sittings by month with the subjects and which one is taken', async () => {
     mockApi({ 'GET /api/plan': PLAN, 'GET /api/subjects': SUBJECTS, 'GET /api/progress': PROGRESS, 'GET /api/preferences': PREFS });
     render(Page);

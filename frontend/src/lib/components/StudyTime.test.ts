@@ -11,7 +11,12 @@ describe('StudyTime', () => {
     render(StudyTime, { props: { preferences: PREFS, onchange: vi.fn() } });
     expect(screen.getByLabelText('Lernzeit pro Woche (Stunden)')).toHaveValue(6);
     expect(screen.getByLabelText('Lerntage pro Woche')).toHaveValue(4);
-    expect(screen.getByText('≈ 17 neue Fragen pro Lerntag, Tempo 9,7 pro Tag')).toBeInTheDocument();
+    expect(screen.getByText('Ziel: ≈ 17 neue Fragen pro Lerntag, Tempo 9,7 pro Tag')).toBeInTheDocument();
+  });
+
+  it('rounds the shown hours to two decimals', () => {
+    render(StudyTime, { props: { preferences: { ...PREFS, study_minutes_per_week: 100 }, onchange: vi.fn() } });
+    expect(screen.getByLabelText('Lernzeit pro Woche (Stunden)')).toHaveValue(1.67);
   });
 
   it('sends the hours as minutes and tells the page to reload', async () => {

@@ -62,6 +62,10 @@
   const progressOf = (id: number) => progress?.subjects.find((p) => p.subject_id === id);
   const pace = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 1 });
 
+  const usesMeasuredPace = $derived(
+    plan !== null && preferences !== null && Math.abs(plan.pace_per_day - preferences.pace_per_day) > 1e-6
+  );
+
   async function load() {
     try {
       [plan, subjects, progress, preferences] = await Promise.all([
@@ -94,6 +98,9 @@
       </div>
     {:else}
       <p class="note">Tempo: {pace(plan.pace_per_day)} neue Fragen pro Tag. Höchstens eine Prüfung pro Monat, Anmeldung bis 21 Tage vorher.</p>
+      {#if usesMeasuredPace}
+        <p class="note">Der Plan rechnet mit deinem gemessenen Tempo, nicht mit der Lernzeit.</p>
+      {/if}
       {#if months.length}
         <section class="card timeline" aria-labelledby="timeline-title">
           <h2 id="timeline-title">Termine</h2>

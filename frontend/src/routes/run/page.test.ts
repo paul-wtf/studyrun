@@ -208,4 +208,20 @@ describe('run page', () => {
     expect(await screen.findByText(/Für Rechnungswesen gibt es gerade nichts/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Zum Fach' })).toHaveAttribute('href', '/subjects/3');
   });
+
+  it('offers the daily run when a subject run comes back empty', async () => {
+    here.url = new URL('http://localhost/run?subject=3');
+    const runs = [
+      { ...RUN, subject_id: 3, subject_name: 'Rechnungswesen' },
+      { id: null, subject_id: 3, subject_name: 'Rechnungswesen', entries: [] },
+      NEXT_RUN
+    ];
+    const { calls } = mockApi({ 'POST /api/runs': () => runs.shift(), 'POST /api/runs/1/finish': SUMMARY });
+    render(Page);
+    await userEvent.click(await screen.findByRole('button', { name: 'Beenden' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Weiterlernen' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Tagesrun starten' }));
+    expect(await screen.findByText('Eis ist kalt.')).toBeInTheDocument();
+    expect(calls.filter((c) => c.path === '/api/runs').map((c) => c.body)).toEqual([{ subject_id: 3 }, { subject_id: 3 }, undefined]);
+  });
 });

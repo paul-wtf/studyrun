@@ -9,7 +9,7 @@
   let busy = $state(false);
   let error = $state('');
 
-  const shownHours = $derived(hours ?? String(preferences.study_minutes_per_week / 60));
+  const shownHours = $derived(hours ?? String(Math.round((preferences.study_minutes_per_week / 60) * 100) / 100));
   const shownDays = $derived(days ?? String(preferences.study_days_per_week));
   const decimal = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 1 });
 
@@ -47,7 +47,7 @@
         <input type="number" inputmode="numeric" min="1" max="7" step="1" value={shownDays} oninput={(e) => (days = e.currentTarget.value)} />
       </label>
     </div>
-    <p class="muted">≈ {preferences.new_per_study_day} neue Fragen pro Lerntag, Tempo {decimal(preferences.pace_per_day)} pro Tag</p>
+    <p class="muted">Ziel: ≈ {preferences.new_per_study_day} neue Fragen pro Lerntag, Tempo {decimal(preferences.pace_per_day)} pro Tag</p>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <button class="primary" type="submit" disabled={busy || (hours === null && days === null)}>Speichern</button>
   </form>

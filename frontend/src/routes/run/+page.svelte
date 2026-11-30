@@ -12,7 +12,7 @@
   import RunSummary from '#lib/components/RunSummary.svelte';
 
   const param = page.url.searchParams.get('subject');
-  const subjectId = param && /^\d+$/.test(param) ? Number(param) : null;
+  let subjectId = $state<number | null>(param && /^\d+$/.test(param) ? Number(param) : null);
   const start = () => api.post<Run>('/api/runs', subjectId === null ? undefined : { subject_id: subjectId });
 
   let run = $state<Run | null>(null);
@@ -77,6 +77,12 @@
     }
   }
 
+  function startDaily() {
+    subjectId = null;
+    subjectName = null;
+    void begin();
+  }
+
   onMount(begin);
 </script>
 
@@ -89,7 +95,8 @@
   <div class="card stack">
     <h1>Für {subjectName ?? 'dieses Fach'} gibt es gerade nichts</h1>
     <p>Es ist nichts fällig und kein neues Kapitel bereit. Prüf beim Fach, ob alle Module zugeordnet sind und Fragen haben.</p>
-    <a class="btn primary block" href="/subjects/{subjectId}">Zum Fach</a>
+    <button class="primary block" type="button" onclick={startDaily}>Tagesrun starten</button>
+    <a class="btn block" href="/subjects/{subjectId}">Zum Fach</a>
   </div>
 {:else if empty}
   <div class="card stack">
