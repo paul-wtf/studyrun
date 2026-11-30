@@ -78,7 +78,7 @@
     <p class="muted">voraussichtlicher Termin, noch nicht veröffentlicht</p>
   {/if}
   {#if entry.register_by && entry.register_by >= today}
-    <p class="deadline">Anmelden bis {deDate(entry.register_by)}</p>
+    <p class="deadline">{entry.assumed_sitting ? 'Anmeldung voraussichtlich bis' : 'Anmelden bis'} {deDate(entry.register_by)}</p>
   {/if}
   {#if coming && entry.sitting && !entry.feasible}
     <p class="warn">Beim aktuellen Tempo wird es knapp.</p>

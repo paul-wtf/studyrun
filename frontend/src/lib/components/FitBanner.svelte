@@ -3,14 +3,14 @@
   import type { Fit } from '#lib/api/models.ts';
   import { deDate } from '#lib/dates.ts';
 
-  let { fit, count, pace, onchange }: { fit: Fit; count: number; pace: number; onchange: () => void } = $props();
+  let { fit, count, pace, unchecked, onchange }: { fit: Fit; count: number; pace: number; unchecked: string[]; onchange: () => void } = $props();
 
   let busy = $state(false);
   let error = $state('');
 
   const decimal = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 1 });
   const needed = $derived(fit.needed_minutes_per_week);
-  const hours = $derived(needed === null ? '' : decimal(needed / 60));
+  const hours = $derived(needed === null ? '' : needed === 60 ? '1 Stunde' : `${decimal(needed / 60)} Stunden`);
   const until = $derived(fit.course_end ? `bis zum Lehrgangsende (${deDate(fit.course_end)})` : 'in den Plan');
   const title = $derived.by(() => {
     if (fit.fits) {
@@ -35,7 +35,7 @@
   }
 </script>
 
-<section class="card stack fit" class:ok={fit.fits} class:bad={!fit.fits} aria-label="Passt der Plan?">
+<section class="card stack fit" class:ok={fit.fits} class:bad={!fit.fits} role="status" aria-label="Passt der Plan?">
   <h2>{title}</h2>
   {#if fit.missing.length}
     <ul>
@@ -49,7 +49,7 @@
   {/if}
   {#if fit.missing.length}
     {#if needed !== null && fit.needed_pace_per_day !== null}
-      <p>Mit etwa {hours} Stunden pro Woche (≈ {decimal(fit.needed_pace_per_day)} neue Fragen pro Tag) würde es passen.</p>
+      <p>Mit etwa {hours} pro Woche (≈ {decimal(fit.needed_pace_per_day)} neue Fragen pro Tag) würde es passen.</p>
     {:else}
       <p>Auch mit 30 Stunden pro Woche passt es nicht. Prüfe das Lehrgangsende oder die erwarteten Hefte.</p>
     {/if}
@@ -62,9 +62,12 @@
       {/if}
     </p>
   {/if}
+  {#if unchecked.length}
+    <p class="muted">Nicht geprüft, weil Semesterstart, Termine oder Ergebnis fehlen: {unchecked.join(', ')}.</p>
+  {/if}
   {#if needed !== null}
     <div class="actions">
-      <button type="button" class="primary" disabled={busy} onclick={apply}>{hours} Stunden pro Woche einstellen</button>
+      <button type="button" class="primary" disabled={busy} onclick={apply}>{hours} pro Woche einstellen</button>
     </div>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}

@@ -61,7 +61,7 @@ describe('plan page', () => {
   it('puts the fit banner first and says that everything fits', async () => {
     mockApi({ 'GET /api/plan': PLAN, 'GET /api/subjects': SUBJECTS, 'GET /api/progress': PROGRESS, 'GET /api/preferences': PREFS });
     render(Page);
-    const banner = await screen.findByRole('region', { name: 'Passt der Plan?' });
+    const banner = await screen.findByRole('status', { name: 'Passt der Plan?' });
     expect(banner).toHaveTextContent('Alle 2 Prüfungen passen bis zum 30.09.2028.');
     const conflicts = screen.getByRole('region', { name: 'Konflikte' });
     expect(banner.compareDocumentPosition(conflicts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -77,6 +77,24 @@ describe('plan page', () => {
     });
     render(Page);
     expect(await screen.findByText('Alle 2 Prüfungen passen bis zum 30.09.2028.')).toBeInTheDocument();
+  });
+
+  it('counts only the subjects the planner checked and names the others', async () => {
+    const entries = [
+      ...PLAN.entries,
+      planEntry({ subject_id: 3, subject_name: 'Offen', state: 'not_plannable' }),
+      planEntry({ subject_id: 4, subject_name: 'Termine', state: 'sittings_pending' }),
+      planEntry({ subject_id: 5, subject_name: 'Ergebnis', state: 'needs_result', sitting: '2026-11-08' })
+    ];
+    mockApi({
+      'GET /api/plan': { ...PLAN, entries },
+      'GET /api/subjects': [...SUBJECTS, subject({ id: 3, name: 'Offen', sittings: [] }), subject({ id: 4, name: 'Termine', sittings: [] }), subject({ id: 5, name: 'Ergebnis', sittings: [] })],
+      'GET /api/progress': PROGRESS,
+      'GET /api/preferences': PREFS
+    });
+    render(Page);
+    expect(await screen.findByText('Alle 2 Prüfungen passen bis zum 30.09.2028.')).toBeInTheDocument();
+    expect(screen.getByText(/Nicht geprüft, weil Semesterstart, Termine oder Ergebnis fehlen: Offen, Termine, Ergebnis\./)).toBeInTheDocument();
   });
 
   it('tells which exams do not fit, sets the needed study time and reloads', async () => {
@@ -108,7 +126,7 @@ describe('plan page', () => {
       'GET /api/preferences': PREFS
     });
     render(Page);
-    await screen.findByRole('region', { name: 'Passt der Plan?' });
+    await screen.findByRole('status', { name: 'Passt der Plan?' });
     expect(screen.getAllByText(/gemessenen Tempo/)).toHaveLength(1);
   });
 

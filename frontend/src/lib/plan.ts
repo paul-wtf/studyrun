@@ -38,7 +38,7 @@ export function nextExam(entries: PlanEntry[], today: string): PlanEntry | undef
 export function deadlinesSoon(entries: PlanEntry[], today: string, days = DEADLINE_NOTICE_DAYS): PlanEntry[] {
   const last = addDays(today, days);
   return entries
-    .filter((e) => UNREGISTERED.includes(e.state) && e.register_by !== null && e.register_by >= today && e.register_by <= last)
+    .filter((e) => UNREGISTERED.includes(e.state) && !e.assumed_sitting && e.register_by !== null && e.register_by >= today && e.register_by <= last)
     .sort((a, b) => (a.register_by ?? '').localeCompare(b.register_by ?? ''));
 }
 

@@ -5,9 +5,9 @@ import FitBanner from './FitBanner.svelte';
 import { mockApi } from '#lib/test/mockApi.ts';
 import { fit } from '#lib/test/planFixtures.ts';
 
-function show(extra = {}, props: { count?: number; pace?: number } = {}) {
+function show(extra = {}, props: { count?: number; pace?: number; unchecked?: string[] } = {}) {
   const onchange = vi.fn();
-  render(FitBanner, { props: { fit: fit(extra), count: props.count ?? 14, pace: props.pace ?? 9.7, onchange } });
+  render(FitBanner, { props: { fit: fit(extra), count: props.count ?? 14, pace: props.pace ?? 9.7, unchecked: props.unchecked ?? [], onchange } });
   return onchange;
 }
 
@@ -16,8 +16,25 @@ describe('FitBanner', () => {
 
   it('says that all exams fit and until when', () => {
     show();
-    expect(screen.getByRole('region', { name: 'Passt der Plan?' })).toHaveTextContent('Alle 14 Prüfungen passen bis zum 30.09.2028.');
+    expect(screen.getByRole('status', { name: 'Passt der Plan?' })).toHaveTextContent('Alle 14 Prüfungen passen bis zum 30.09.2028.');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('says which subjects were not checked and do not count as fitting', () => {
+    show({}, { count: 12, unchecked: ['Marketing', 'Recht'] });
+    expect(screen.getByText('Alle 12 Prüfungen passen bis zum 30.09.2028.')).toBeInTheDocument();
+    expect(screen.getByText('Nicht geprüft, weil Semesterstart, Termine oder Ergebnis fehlen: Marketing, Recht.')).toBeInTheDocument();
+  });
+
+  it('says nothing about unchecked subjects when there are none', () => {
+    show();
+    expect(screen.queryByText(/Nicht geprüft/)).not.toBeInTheDocument();
+  });
+
+  it('uses the singular for exactly one hour', async () => {
+    show({ fits: false, missing: ['Statistik'], needed_minutes_per_week: 60, needed_pace_per_day: 4 });
+    expect(screen.getByText(/Mit etwa 1 Stunde pro Woche/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '1 Stunde pro Woche einstellen' })).toBeInTheDocument();
   });
 
   it('says so when the course end is unknown', () => {

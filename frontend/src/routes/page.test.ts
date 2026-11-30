@@ -135,6 +135,20 @@ describe('home', () => {
     expect(within(next).getByText('Angemeldet')).toBeInTheDocument();
   });
 
+  it('marks an assumed next exam as expected', async () => {
+    mockApi({ ...BASE, 'GET /api/plan': { ...EMPTY_PLAN, entries: [planEntry({ sitting: '2026-12-06', assumed_sitting: true })] } });
+    render(Page);
+    const next = (await screen.findByText('Nächste Prüfung')).closest('section')!;
+    expect(within(next).getByText('voraussichtlich, noch nicht veröffentlicht')).toBeInTheDocument();
+  });
+
+  it('does not mark a published next exam', async () => {
+    mockApi({ ...BASE, 'GET /api/plan': { ...EMPTY_PLAN, entries: [planEntry({ sitting: '2026-12-06' })] } });
+    render(Page);
+    const next = (await screen.findByText('Nächste Prüfung')).closest('section')!;
+    expect(within(next).queryByText(/voraussichtlich/)).not.toBeInTheDocument();
+  });
+
   it('asks for the result of a past exam', async () => {
     mockApi({ ...BASE, 'GET /api/plan': { ...EMPTY_PLAN, entries: [planEntry({ state: 'needs_result', sitting: '2026-11-08' })] } });
     render(Page);

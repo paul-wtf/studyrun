@@ -140,6 +140,7 @@
       </div>
       <p class="subject"><a href="/subjects/{next.subject_id}">{next.subject_name}</a></p>
       <p>Am <strong>{deDate(next.sitting ?? '')}</strong> <span class="muted">· {countdown(day, next.sitting ?? day)}</span></p>
+      {#if next.assumed_sitting}<p class="muted">voraussichtlich, noch nicht veröffentlicht</p>{/if}
     </section>
   {/if}
   {#if progress}

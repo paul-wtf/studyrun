@@ -147,6 +147,12 @@ describe('PlanEntryCard', () => {
     expect(screen.getByRole('button', { name: 'Anderen Termin wählen' })).toBeInTheDocument();
   });
 
+  it('calls the deadline of an assumed sitting expected too', () => {
+    show(planEntry({ ...proposed, sitting: '2028-03-19', register_by: '2028-02-27', assumed_sitting: true }));
+    expect(screen.getByText('Anmeldung voraussichtlich bis 27.02.2028')).toBeInTheDocument();
+    expect(screen.queryByText(/^Anmelden bis/)).not.toBeInTheDocument();
+  });
+
   it('keeps the registration button for a published sitting', () => {
     show();
     expect(screen.queryByText(/voraussichtlicher Termin/)).not.toBeInTheDocument();

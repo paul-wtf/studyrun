@@ -140,7 +140,7 @@ const plan = {
   entries: [
     entry(subjects[0], 'open', { sitting: '2026-12-20', register_by: '2026-11-29', study_from: '2026-11-24', study_until: '2026-12-14' }),
     entry(subjects[1], 'registered', { sitting: '2027-02-14', study_from: '2026-12-14', study_until: '2027-01-26' }),
-    entry(subjects[2], 'planned', { sitting: '2027-03-21', register_by: '2027-02-28', feasible: false, study_from: '2027-01-26', study_until: '2027-03-30' }),
+    entry(subjects[2], 'planned', { sitting: '2027-03-21', register_by: '2027-02-28', study_from: '2027-01-26', study_until: '2027-03-30' }),
     entry(subjects[3], 'open', { sitting: '2027-04-18', register_by: '2027-03-28', study_from: '2027-03-30', study_until: '2027-04-10', estimated: true, effort_items: 600, has_items: false }),
     entry(subjects[4], 'not_plannable'),
     entry(subjects[5], 'needs_result', { sitting: '2026-11-15' }),
@@ -156,24 +156,32 @@ const plan = {
 };
 const assumed = (extra = {}) => entry(subjects[4], 'open', { sitting: '2028-05-14', register_by: '2028-04-23', study_from: '2027-04-10', study_until: '2028-05-01', assumed_sitting: true, estimated: true, effort_items: 840, has_items: false, ...extra });
 const withPlan = (extra) => ({ ...plan, ...extra });
+const patched = (entries, patches) => entries.map((e) => (patches[e.subject_id] ? { ...e, ...patches[e.subject_id] } : e));
+const keepConflicts = plan.conflicts.filter((c) => c.subject_id !== 5);
+const marketing = (extra) => [...plan.entries.filter((e) => e.subject_id !== 5), assumed(extra)];
 const planNoFit = withPlan({
-  entries: [...plan.entries.filter((e) => e.subject_id !== 5), assumed({ sitting: null, register_by: null, feasible: false, study_from: null, study_until: null, assumed_sitting: false })],
+  entries: patched(marketing({ sitting: null, register_by: null, feasible: false, study_from: null, study_until: null, assumed_sitting: false }), {
+    3: { feasible: false },
+    4: { feasible: false }
+  }),
   conflicts: [
-    ...plan.conflicts.filter((c) => c.subject_id !== 5),
+    ...keepConflicts,
     { subject_id: 5, subject_name: 'Marketing', kind: 'after_course_end', message: 'Passt nicht bis zum Lehrgangsende (30.09.2028). Beim aktuellen Tempo reicht die Zeit für keinen Termin.' }
   ],
   fit: fit({ fits: false, missing: ['Marketing', 'Personalwirtschaft', 'Wirtschaftsrecht'], needed_minutes_per_week: 600, needed_pace_per_day: 16.2 })
 });
 const planLate = withPlan({
-  entries: [...plan.entries.filter((e) => e.subject_id !== 5), assumed()],
+  entries: patched(marketing(), { 2: { sitting: '2028-10-14' }, 3: { sitting: '2028-11-12', register_by: '2028-10-22' } }),
+  conflicts: keepConflicts,
   fit: fit({ fits: false, late_attempts: ['Personalwirtschaft', 'Statistik'] })
 });
 const planMeasured = withPlan({
   pace_per_day: 4.2,
-  entries: [...plan.entries.filter((e) => e.subject_id !== 5), assumed({ feasible: false })],
+  entries: patched(marketing({ feasible: false }), { 4: { feasible: false } }),
+  conflicts: keepConflicts,
   fit: fit({ fits: false, missing: ['Marketing', 'Wirtschaftsrecht'], needed_minutes_per_week: 780, needed_pace_per_day: 13.1, uses_measured_pace: true })
 });
-const planAssumed = withPlan({ entries: [...plan.entries.filter((e) => e.subject_id !== 5), assumed()] });
+const planAssumed = withPlan({ entries: marketing(), conflicts: keepConflicts });
 const progress = {
   week: {
     days: ['23', '24', '25', '26', '27', '28', '29'].map((d, i) => ({ date: `2026-11-${d}`, done: i < 2 })),

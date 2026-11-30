@@ -106,6 +106,16 @@ describe('StudyTime', () => {
     expect(screen.getByText(/Kein Lehrgangsende bekannt/)).toBeInTheDocument();
   });
 
+  it('does not offer a course end before tomorrow', () => {
+    vi.useFakeTimers({ now: new Date('2026-11-24T10:00:00Z'), toFake: ['Date'] });
+    try {
+      render(StudyTime, { props: { preferences: PREFS, onchange: vi.fn() } });
+      expect(screen.getByLabelText('Lehrgangsende')).toHaveAttribute('min', '2026-11-25');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sends a changed course end next to the study time', async () => {
     const { calls } = mockApi({ 'PUT /api/preferences': PREFS });
     render(StudyTime, { props: { preferences: PREFS, onchange: vi.fn() } });

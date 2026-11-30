@@ -49,6 +49,14 @@ describe('deadlinesSoon', () => {
     ];
     expect(deadlinesSoon(entries, TODAY).map((e) => e.subject_id)).toEqual([3, 1]);
   });
+
+  it('leaves out the deadline of a sitting that is only assumed', () => {
+    const entries = [
+      entry(1, { sitting: '2026-12-29', register_by: '2026-12-08', assumed_sitting: true }),
+      entry(2, { sitting: '2026-12-29', register_by: '2026-12-08' })
+    ];
+    expect(deadlinesSoon(entries, TODAY).map((e) => e.subject_id)).toEqual([2]);
+  });
 });
 
 describe('nextExam', () => {
