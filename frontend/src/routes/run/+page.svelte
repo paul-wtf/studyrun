@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api, ApiError, errorText, SessionExpiredError } from '#lib/api/client.ts';
   import type { Run, RunSummaryData } from '#lib/api/models.ts';
@@ -80,6 +81,7 @@
   function startDaily() {
     subjectId = null;
     subjectName = null;
+    void goto('/run', { replaceState: true });
     void begin();
   }
 

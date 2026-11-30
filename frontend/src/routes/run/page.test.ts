@@ -4,7 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { mockApi } from '#lib/test/mockApi.ts';
 
 const here = vi.hoisted(() => ({ url: new URL('http://localhost/run') }));
+const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/state', () => ({ page: here }));
+vi.mock('$app/navigation', () => nav);
 
 import Page from './+page.svelte';
 
@@ -36,6 +38,7 @@ const NEXT_RUN = {
 describe('run page', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    nav.goto.mockReset();
     here.url = new URL('http://localhost/run');
   });
 
@@ -223,5 +226,6 @@ describe('run page', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Tagesrun starten' }));
     expect(await screen.findByText('Eis ist kalt.')).toBeInTheDocument();
     expect(calls.filter((c) => c.path === '/api/runs').map((c) => c.body)).toEqual([{ subject_id: 3 }, { subject_id: 3 }, undefined]);
+    expect(nav.goto).toHaveBeenCalledWith('/run', { replaceState: true });
   });
 });
