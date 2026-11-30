@@ -14,6 +14,7 @@ const entry = (subject_id: number, extra: Partial<PlanEntry> = {}): PlanEntry =>
   estimated: false,
   effort_items: 100,
   assumed_sitting: false,
+  has_items: true,
   ...extra
 });
 
@@ -76,7 +77,15 @@ describe('focusSubject', () => {
     order,
     conflicts: [],
     pace_per_day: 4,
-    fit: { fits: true, course_end: null, missing: [], needed_minutes_per_week: null }
+    fit: {
+      fits: true,
+      course_end: null,
+      missing: [],
+      late_attempts: [],
+      needed_minutes_per_week: null,
+      needed_pace_per_day: null,
+      uses_measured_pace: false
+    }
   });
 
   it('is the first subject in study order with material left to learn', () => {

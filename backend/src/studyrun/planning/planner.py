@@ -23,7 +23,6 @@ ConflictKind = Literal[
     "after_course_end",
     "two_in_month",
     "before_not_before",
-    "estimated",
     "missing_semester",
     "planned_not_allowed",
     "squeezes_other",
@@ -43,13 +42,7 @@ class PlanSubject:
     effort_items: int
     attempts: list[tuple[date, AttemptStatus]] = field(default_factory=list)
     assumed_sittings: list[date] = field(default_factory=list)
-    booklets: int = 0
-    missing_booklets: int = 0
-    estimated_items: int = 0
-
-    @property
-    def estimated(self) -> bool:
-        return self.missing_booklets > 0
+    estimated: bool = False
 
 
 @dataclass
@@ -112,20 +105,6 @@ _MONTHS_DE = (
 
 def _month_de(d: date) -> str:
     return f"{_MONTHS_DE[d.month - 1]} {d.year}"
-
-
-def _count_de(n: int) -> str:
-    return f"{n:,}".replace(",", ".")
-
-
-def _estimate_de(s: PlanSubject) -> str:
-    if s.booklets == 0:
-        missing = "noch kein Heft"
-    elif s.missing_booklets == 1:
-        missing = "1 Heft fehlt noch"
-    else:
-        missing = f"{s.missing_booklets} Hefte fehlen noch"
-    return f"Geschätzt: {missing} – {_count_de(s.estimated_items)} Fragen angenommen."
 
 
 class _Planner:
@@ -402,8 +381,6 @@ class _Planner:
             entry.assumed_sitting = (
                 entry.sitting in s.assumed_sittings and entry.sitting not in s.sittings
             )
-            if s.estimated and entry.state not in ("passed", "needs_result"):
-                self.conflict(s, "estimated", _estimate_de(s))
         return Plan(
             entries=[self.entries[s.id] for s in self.subjects],
             order=[slot.subject_id for slot in slots],

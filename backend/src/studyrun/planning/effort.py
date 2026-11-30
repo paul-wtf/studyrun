@@ -89,6 +89,18 @@ async def estimate_basis(session: AsyncSession) -> EstimateBasis:
     )
 
 
+async def subjects_with_items(session: AsyncSession) -> set[int]:
+    rows = await session.scalars(
+        select(Module.subject_id)
+        .distinct()
+        .join(Booklet, Booklet.module_id == Module.id)
+        .join(Chapter, Chapter.booklet_id == Booklet.id)
+        .join(Item, Item.chapter_id == Chapter.id)
+        .where(Item.status == ItemStatus.active, Chapter.status == ChapterStatus.ready)
+    )
+    return {subject_id for subject_id in rows if subject_id is not None}
+
+
 @dataclass(frozen=True)
 class Effort:
     items: int

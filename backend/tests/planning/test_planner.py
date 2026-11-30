@@ -41,9 +41,7 @@ def subject(
     sittings=SITTINGS,
     assumed=(),
     effort=10,
-    booklets=1,
-    missing=0,
-    estimated=0,
+    estimated=False,
     attempts=(),
 ):
     return PlanSubject(
@@ -56,9 +54,7 @@ def subject(
         effort_items=effort,
         attempts=list(attempts),
         assumed_sittings=list(assumed),
-        booklets=booklets,
-        missing_booklets=missing,
-        estimated_items=estimated,
+        estimated=estimated,
     )
 
 
@@ -350,32 +346,11 @@ def test_no_feasible_sitting_keeps_the_latest_candidate():
 
 
 def test_subject_without_booklets_is_planned_on_its_estimate():
-    result, entries = run([subject(1, effort=600, booklets=0, missing=3, estimated=600)], pace=10.0)
+    result, entries = run([subject(1, effort=600, estimated=True)], pace=10.0)
     entry = entries[1]
     assert (entry.state, entry.sitting, entry.feasible) == ("open", date(2027, 2, 14), True)
     assert entry.study_until == TODAY + timedelta(days=60)
     assert result.order == [1]
-    assert [(c.subject_id, c.kind, c.message_de) for c in result.conflicts] == [
-        (1, "estimated", "Geschätzt: noch kein Heft – 600 Fragen angenommen.")
-    ]
-
-
-@pytest.mark.parametrize(
-    ("missing", "estimated", "message"),
-    [
-        (1, 216, "Geschätzt: 1 Heft fehlt noch – 216 Fragen angenommen."),
-        (2, 1296, "Geschätzt: 2 Hefte fehlen noch – 1.296 Fragen angenommen."),
-    ],
-)
-def test_missing_booklets_of_a_started_subject_are_a_hint(missing, estimated, message):
-    result, _ = run([subject(1, booklets=1, missing=missing, estimated=estimated)])
-    assert [(c.kind, c.message_de) for c in result.conflicts] == [("estimated", message)]
-
-
-def test_passed_subject_gets_no_estimate_hint():
-    result, _ = run(
-        [subject(1, booklets=0, missing=3, estimated=600, attempts=[(date(2026, 6, 1), PASSED)])]
-    )
     assert result.conflicts == []
 
 

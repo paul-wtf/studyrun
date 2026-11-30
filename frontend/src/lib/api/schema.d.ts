@@ -800,7 +800,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "no_feasible_sitting" | "after_course_end" | "two_in_month" | "before_not_before" | "estimated" | "missing_semester" | "planned_not_allowed" | "squeezes_other" | "needs_result";
+            kind: "no_feasible_sitting" | "after_course_end" | "two_in_month" | "before_not_before" | "missing_semester" | "planned_not_allowed" | "squeezes_other" | "needs_result";
             /** Message */
             message: string;
         };
@@ -837,8 +837,14 @@ export interface components {
             course_end: string | null;
             /** Missing */
             missing: string[];
+            /** Late Attempts */
+            late_attempts: string[];
             /** Needed Minutes Per Week */
             needed_minutes_per_week: number | null;
+            /** Needed Pace Per Day */
+            needed_pace_per_day: number | null;
+            /** Uses Measured Pace */
+            uses_measured_pace: boolean;
         };
         /** FlagIn */
         FlagIn: {
@@ -1219,6 +1225,8 @@ export interface components {
             effort_items: number;
             /** Assumed Sitting */
             assumed_sitting: boolean;
+            /** Has Items */
+            has_items: boolean;
         };
         /** PlanOut */
         PlanOut: {

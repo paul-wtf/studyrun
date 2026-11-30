@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from studyrun.planning import current_fit, current_plan
+from studyrun.planning.effort import subjects_with_items
 from studyrun.planning.planner import ConflictKind, EntryState
 from studyrun.routes.modules import Session
 from studyrun.routes.runs import AppSettings, Now
@@ -25,6 +26,7 @@ class PlanEntryOut(BaseModel):
     estimated: bool
     effort_items: int
     assumed_sitting: bool
+    has_items: bool
 
 
 class ConflictOut(BaseModel):
@@ -38,7 +40,10 @@ class FitOut(BaseModel):
     fits: bool
     course_end: date | None
     missing: list[str]
+    late_attempts: list[str]
     needed_minutes_per_week: int | None
+    needed_pace_per_day: float | None
+    uses_measured_pace: bool
 
 
 class PlanOut(BaseModel):
@@ -53,6 +58,7 @@ class PlanOut(BaseModel):
 async def get_plan(session: Session, settings: AppSettings, now: Now) -> PlanOut:
     current = await current_plan(session, settings, now)
     fit = await current_fit(session, settings, current)
+    with_items = await subjects_with_items(session)
     result = current.plan
     subjects = {s.id: s for s in current.subjects}
     return PlanOut(
@@ -69,6 +75,7 @@ async def get_plan(session: Session, settings: AppSettings, now: Now) -> PlanOut
                 estimated=subjects[e.subject_id].estimated,
                 effort_items=subjects[e.subject_id].effort_items,
                 assumed_sitting=e.assumed_sitting,
+                has_items=e.subject_id in with_items,
             )
             for e in result.entries
         ],
@@ -87,6 +94,9 @@ async def get_plan(session: Session, settings: AppSettings, now: Now) -> PlanOut
             fits=fit.fits,
             course_end=fit.course_end,
             missing=fit.missing,
+            late_attempts=fit.late_attempts,
             needed_minutes_per_week=fit.needed_minutes_per_week,
+            needed_pace_per_day=fit.needed_pace_per_day,
+            uses_measured_pace=fit.uses_measured_pace,
         ),
     )

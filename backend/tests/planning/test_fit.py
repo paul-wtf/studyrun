@@ -3,7 +3,8 @@ from datetime import date
 import pytest
 
 from studyrun.models.db import AttemptStatus
-from studyrun.planning.fit import Fit, course_fit, missing_subjects
+from studyrun.planning import fit as fit_module
+from studyrun.planning.fit import Fit, course_fit, unresolved
 from studyrun.planning.planner import PlanSubject, plan
 
 TODAY = date(2026, 11, 24)
@@ -24,34 +25,64 @@ def subject(id, effort, *, earliest="3a", sittings=(date(2027, 2, 14),), attempt
     )
 
 
-class Pace:
-    def __init__(self):
-        self.calls: list[int] = []
-
-    def __call__(self, minutes):
-        self.calls.append(minutes)
-        return minutes / 36
+def formula(minutes):
+    return minutes / 36
 
 
-def fit(subjects, minutes, course_end=COURSE_END):
-    pace = Pace()
-    current = plan(subjects, SEMESTERS, TODAY, minutes / 36, course_end)
-    result = course_fit(subjects, SEMESTERS, TODAY, course_end, current, minutes, pace)
-    return result, pace.calls
+def fit(subjects, minutes, *, course_end=COURSE_END, measured=None, monkeypatch=None):
+    pace = measured if measured is not None else formula(minutes)
+    current = plan(subjects, SEMESTERS, TODAY, pace, course_end)
+    calls: list[float] = []
+    if monkeypatch is not None:
+
+        def counted(*args):
+            calls.append(args[3])
+            return plan(*args)
+
+        monkeypatch.setattr(fit_module, "plan", counted)
+    result = course_fit(
+        subjects,
+        SEMESTERS,
+        TODAY,
+        course_end,
+        current,
+        pace,
+        minutes,
+        formula,
+        measured is not None,
+    )
+    return result, calls
 
 
-def test_a_plan_that_fits_needs_no_search():
-    result, calls = fit([subject(1, 820)], 360)
-    assert result == Fit(fits=True, course_end=COURSE_END, missing=[], needed_minutes_per_week=None)
+def no_fit(missing, needed=None, needed_pace=None, *, late=(), course_end=COURSE_END, **extra):
+    return Fit(
+        fits=False,
+        course_end=course_end,
+        missing=list(missing),
+        late_attempts=list(late),
+        needed_minutes_per_week=needed,
+        needed_pace_per_day=needed_pace,
+        uses_measured_pace=extra.get("measured", False),
+    )
+
+
+def test_a_plan_that_fits_needs_no_search(monkeypatch):
+    result, calls = fit([subject(1, 820)], 360, monkeypatch=monkeypatch)
+    assert result == Fit(
+        fits=True,
+        course_end=COURSE_END,
+        missing=[],
+        late_attempts=[],
+        needed_minutes_per_week=None,
+        needed_pace_per_day=None,
+        uses_measured_pace=False,
+    )
     assert calls == []
 
 
 def test_finds_the_smallest_half_hour_step_that_fits():
-    result, calls = fit([subject(1, 820)], 300)
-    assert result == Fit(
-        fits=False, course_end=COURSE_END, missing=["Fach 1"], needed_minutes_per_week=360
-    )
-    assert all(m % 30 == 0 and 300 < m <= 1800 for m in calls)
+    result, _ = fit([subject(1, 820)], 300)
+    assert result == no_fit(["Fach 1"], 360, pytest.approx(10.0))
 
 
 def test_steps_start_above_an_uneven_setting():
@@ -59,33 +90,59 @@ def test_steps_start_above_an_uneven_setting():
     assert result.needed_minutes_per_week == 360
 
 
-def test_nothing_up_to_thirty_hours_fits():
-    result, calls = fit([subject(1, 100_000)], 300)
-    assert result == Fit(
-        fits=False, course_end=COURSE_END, missing=["Fach 1"], needed_minutes_per_week=None
-    )
-    assert calls == [1800]
+def test_nothing_up_to_thirty_hours_fits(monkeypatch):
+    result, calls = fit([subject(1, 100_000)], 300, monkeypatch=monkeypatch)
+    assert result == no_fit(["Fach 1"])
+    assert calls == [pytest.approx(formula(1800))]
 
 
-def test_a_setting_beyond_thirty_hours_is_not_searched():
-    result, calls = fit([subject(1, 100_000)], 1800)
+def test_a_setting_beyond_thirty_hours_is_not_searched(monkeypatch):
+    result, calls = fit([subject(1, 100_000)], 1800, monkeypatch=monkeypatch)
     assert (result.fits, result.needed_minutes_per_week, calls) == (False, None, [])
 
 
+def test_measured_pace_scales_with_the_study_time():
+    result, _ = fit([subject(1, 820)], 300, measured=5.0)
+    assert result == no_fit(["Fach 1"], 600, pytest.approx(10.0), measured=True)
+
+
+def test_a_setting_that_would_fit_by_formula_still_counts_the_measured_pace():
+    by_formula = plan([subject(1, 650)], SEMESTERS, TODAY, formula(300), COURSE_END)
+    assert unresolved(by_formula, COURSE_END) == ([], [])
+    result, _ = fit([subject(1, 650)], 300, measured=5.0)
+    assert result == no_fit(["Fach 1"], 480, pytest.approx(8.0), measured=True)
+
+
+def test_late_attempts_are_reported_but_do_not_block_the_search():
+    subjects = [
+        subject(1, 10, attempts=[(date(2027, 5, 16), AttemptStatus.registered)]),
+        subject(2, 950),
+    ]
+    result, _ = fit(subjects, 300)
+    assert result == no_fit(["Fach 2"], 420, pytest.approx(420 / 36), late=["Fach 1"])
+
+
+def test_only_late_attempts_need_no_more_time(monkeypatch):
+    subjects = [subject(1, 10, attempts=[(date(2027, 5, 16), AttemptStatus.planned)])]
+    result, calls = fit(subjects, 300, monkeypatch=monkeypatch)
+    assert result == no_fit([], late=["Fach 1"])
+    assert calls == []
+
+
 @pytest.mark.parametrize("effort", [900, 1500, 2000, 3000, 4000])
-def test_bisection_matches_a_linear_scan_with_few_planner_calls(effort):
+def test_bisection_matches_a_linear_scan_with_few_planner_calls(effort, monkeypatch):
     subjects = [subject(1, effort)]
-    result, calls = fit(subjects, 60)
     linear = next(
         m
         for m in range(90, 1801, 30)
-        if not missing_subjects(plan(subjects, SEMESTERS, TODAY, m / 36, COURSE_END), COURSE_END)
+        if not unresolved(plan(subjects, SEMESTERS, TODAY, formula(m), COURSE_END), COURSE_END)[0]
     )
+    result, calls = fit(subjects, 60, monkeypatch=monkeypatch)
     assert result.needed_minutes_per_week == linear
     assert len(calls) <= 7
 
 
-def test_missing_counts_open_attempts_but_not_unplannable_or_done_subjects():
+def test_unresolved_separates_late_attempts_and_skips_unplannable_or_done_subjects():
     subjects = [
         subject(1, 10),
         subject(2, 10, attempts=[(date(2027, 5, 16), AttemptStatus.registered)]),
@@ -95,12 +152,10 @@ def test_missing_counts_open_attempts_but_not_unplannable_or_done_subjects():
         subject(6, 10, sittings=(date(2027, 2, 21),)),
     ]
     result = plan(subjects, SEMESTERS, TODAY, 10.0, COURSE_END)
-    assert missing_subjects(result, COURSE_END) == [2, 6]
-    assert missing_subjects(result, None) == [6]
+    assert unresolved(result, COURSE_END) == ([6], [2])
+    assert unresolved(result, None) == ([6], [])
 
 
 def test_without_course_end_only_feasibility_counts():
     result, _ = fit([subject(1, 820)], 300, course_end=None)
-    assert result == Fit(
-        fits=False, course_end=None, missing=["Fach 1"], needed_minutes_per_week=360
-    )
+    assert result == no_fit(["Fach 1"], 360, pytest.approx(10.0), course_end=None)

@@ -15,20 +15,28 @@ class Fit:
     fits: bool
     course_end: date | None
     missing: list[str]
+    late_attempts: list[str]
     needed_minutes_per_week: int | None
+    needed_pace_per_day: float | None
+    uses_measured_pace: bool
 
 
-def missing_subjects(result: Plan, course_end: date | None) -> list[int]:
-    return [
-        e.subject_id
-        for e in result.entries
-        if e.state in ("open", "planned", "registered")
-        and (
-            e.sitting is None
-            or not e.feasible
-            or (course_end is not None and e.sitting > course_end)
-        )
-    ]
+def unresolved(result: Plan, course_end: date | None) -> tuple[list[int], list[int]]:
+    missing: list[int] = []
+    late: list[int] = []
+    for e in result.entries:
+        if e.state not in ("open", "planned", "registered"):
+            continue
+        if (
+            e.state != "open"
+            and course_end is not None
+            and e.sitting is not None
+            and e.sitting > course_end
+        ):
+            late.append(e.subject_id)
+        elif e.sitting is None or not e.feasible:
+            missing.append(e.subject_id)
+    return missing, late
 
 
 def course_fit(
@@ -37,21 +45,37 @@ def course_fit(
     today: date,
     course_end: date | None,
     current: Plan,
+    plan_pace: float,
     minutes: int,
-    pace_for: Callable[[int], float],
+    formula: Callable[[int], float],
+    uses_measured_pace: bool,
 ) -> Fit:
     names = {s.id: s.name for s in subjects}
-    missing = [names[i] for i in missing_subjects(current, course_end)]
-    if not missing:
-        return Fit(True, course_end, [], None)
+    missing_ids, late_ids = unresolved(current, course_end)
+    missing = [names[i] for i in missing_ids]
+    late = [names[i] for i in late_ids]
+
+    def pace(m: int) -> float:
+        return plan_pace * formula(m) / formula(minutes)
+
+    def result(needed: int | None) -> Fit:
+        return Fit(
+            fits=not missing and not late,
+            course_end=course_end,
+            missing=missing,
+            late_attempts=late,
+            needed_minutes_per_week=needed,
+            needed_pace_per_day=pace(needed) if needed is not None else None,
+            uses_measured_pace=uses_measured_pace,
+        )
 
     def fits(m: int) -> bool:
-        result = plan(subjects, semesters, today, pace_for(m), course_end)
-        return not missing_subjects(result, course_end)
+        return not unresolved(plan(subjects, semesters, today, pace(m), course_end), course_end)[0]
 
-    steps = list(range((minutes // STEP_MINUTES + 1) * STEP_MINUTES, MAX_MINUTES + 1, STEP_MINUTES))
-    if not steps or not fits(steps[-1]):
-        return Fit(False, course_end, missing, None)
+    first = (minutes // STEP_MINUTES + 1) * STEP_MINUTES
+    steps = list(range(first, MAX_MINUTES + 1, STEP_MINUTES))
+    if not missing or not steps or not fits(steps[-1]):
+        return result(None)
     low, high = 0, len(steps) - 1
     while low < high:
         middle = (low + high) // 2
@@ -59,4 +83,4 @@ def course_fit(
             high = middle
         else:
             low = middle + 1
-    return Fit(False, course_end, missing, steps[low])
+    return result(steps[low])

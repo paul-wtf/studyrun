@@ -13,7 +13,7 @@ from studyrun.config import Settings
 from studyrun.models.db import ExamAttempt, Preferences, Semester, Subject
 from studyrun.planning.effort import estimate_basis, subject_effort
 from studyrun.planning.fit import Fit, course_fit
-from studyrun.planning.pace import measured_pace
+from studyrun.planning.pace import plan_pace
 from studyrun.planning.planner import Plan, PlanSubject, plan
 from studyrun.study.target import get_preferences, pace_for_minutes
 
@@ -94,9 +94,7 @@ async def plan_inputs(session: AsyncSession, settings: Settings) -> PlanInputs:
                 effort_items=effort.items,
                 attempts=[(a.sitting, a.status) for a in attempts.get(subject.id, [])],
                 assumed_sittings=assumed_sittings(sittings, course_end),
-                booklets=effort.booklets,
-                missing_booklets=effort.missing_booklets,
-                estimated_items=effort.estimated_items,
+                estimated=effort.missing_booklets > 0,
             )
         )
     return PlanInputs(subjects, semesters, course_end)
@@ -111,6 +109,7 @@ class CurrentPlan:
     plan: Plan
     subjects: list[PlanSubject]
     pace_per_day: float
+    uses_measured_pace: bool
     semesters: dict[str, date]
     course_end: date | None
     today: date
@@ -118,12 +117,13 @@ class CurrentPlan:
 
 async def current_plan(session: AsyncSession, settings: Settings, now: datetime) -> CurrentPlan:
     inputs = await plan_inputs(session, settings)
-    pace = await measured_pace(session, settings, now)
+    pace, measured = await plan_pace(session, settings, now)
     today = local_today(settings, now)
     return CurrentPlan(
         plan(inputs.subjects, inputs.semesters, today, pace, inputs.course_end),
         inputs.subjects,
         pace,
+        measured,
         inputs.semesters,
         inputs.course_end,
         today,
@@ -139,6 +139,8 @@ async def current_fit(session: AsyncSession, settings: Settings, current: Curren
         current.today,
         current.course_end,
         current.plan,
+        current.pace_per_day,
         prefs.study_minutes_per_week,
         lambda minutes: pace_for_minutes(minutes, days, settings),
+        current.uses_measured_pace,
     )
