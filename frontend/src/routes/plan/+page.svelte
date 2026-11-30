@@ -68,7 +68,10 @@
         api.get<Plan>('/api/plan'),
         api.get<Subject[]>('/api/subjects'),
         api.get<Progress>('/api/progress'),
-        api.get<Preferences>('/api/preferences')
+        api.get<Preferences>('/api/preferences').catch((e) => {
+          if (e instanceof SessionExpiredError) throw e;
+          return null;
+        })
       ]);
     } catch (e) {
       if (!(e instanceof SessionExpiredError)) error = errorText(e);

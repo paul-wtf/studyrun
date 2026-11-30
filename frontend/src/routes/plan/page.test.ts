@@ -76,6 +76,19 @@ describe('plan page', () => {
     expect(setting.compareDocumentPosition(timeline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('still shows the plan without the study time card when the preferences fail to load', async () => {
+    mockApi({
+      'GET /api/plan': PLAN,
+      'GET /api/subjects': SUBJECTS,
+      'GET /api/progress': PROGRESS,
+      'GET /api/preferences': new Response(JSON.stringify({ detail: 'kaputt' }), { status: 500, headers: { 'content-type': 'application/json' } })
+    });
+    render(Page);
+    expect(await screen.findByRole('region', { name: 'Termine' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Lernzeit' })).not.toBeInTheDocument();
+    expect(screen.queryByText('kaputt')).not.toBeInTheDocument();
+  });
+
   it('saves the study time and reloads the plan with the new pace', async () => {
     let saved = false;
     const { calls } = mockApi({

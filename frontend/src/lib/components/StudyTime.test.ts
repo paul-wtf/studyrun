@@ -55,6 +55,28 @@ describe('StudyTime', () => {
     expect(onchange).not.toHaveBeenCalled();
   });
 
+  it('announces a failed save as an alert', async () => {
+    mockApi({ 'PUT /api/preferences': new Response(JSON.stringify({ detail: 'Nein.' }), { status: 422, headers: { 'content-type': 'application/json' } }) });
+    render(StudyTime, { props: { preferences: PREFS, onchange: vi.fn() } });
+    const hours = screen.getByLabelText('Lernzeit pro Woche (Stunden)');
+    await userEvent.clear(hours);
+    await userEvent.type(hours, '8');
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nein.');
+  });
+
+  it('saves changed days even when the stored minutes are not a half hour', async () => {
+    const odd = { ...PREFS, study_minutes_per_week: 100 };
+    const { calls } = mockApi({ 'PUT /api/preferences': odd });
+    render(StudyTime, { props: { preferences: odd, onchange: vi.fn() } });
+    const days = screen.getByLabelText('Lerntage pro Woche');
+    await userEvent.clear(days);
+    await userEvent.type(days, '5');
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toEqual({ study_minutes_per_week: 100, study_days_per_week: 5 });
+  });
+
   it('disables saving while nothing changed', async () => {
     render(StudyTime, { props: { preferences: PREFS, onchange: vi.fn() } });
     expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled();

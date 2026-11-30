@@ -40,7 +40,7 @@
     <div class="fields">
       <label>
         Lernzeit pro Woche (Stunden)
-        <input type="number" inputmode="decimal" min="1" max="50" step="0.5" value={shownHours} oninput={(e) => (hours = e.currentTarget.value)} />
+        <input type="number" inputmode="decimal" min="1" max="50" step="any" value={shownHours} oninput={(e) => (hours = e.currentTarget.value)} />
       </label>
       <label>
         Lerntage pro Woche
@@ -48,7 +48,7 @@
       </label>
     </div>
     <p class="muted">≈ {preferences.new_per_study_day} neue Fragen pro Lerntag, Tempo {decimal(preferences.pace_per_day)} pro Tag</p>
-    {#if error}<p class="error">{error}</p>{/if}
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
     <button class="primary" type="submit" disabled={busy || (hours === null && days === null)}>Speichern</button>
   </form>
 </section>
