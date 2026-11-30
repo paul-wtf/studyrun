@@ -4,6 +4,10 @@
 //
 //   pnpm build
 //   NODE_PATH=<dir containing the playwright package> node scripts/screenshots.mjs build /tmp/shots
+//
+// Without a Playwright-managed Chromium, set CHROMIUM_PATH to a Chromium binary to launch instead
+// (it needs system fonts, or FONTCONFIG_FILE pointing at some, or no text renders). ONLY=a,b limits
+// the run to the named scenarios.
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -363,11 +367,11 @@ await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const origin = `http://127.0.0.1:${server.address().port}`;
 console.log(`serving ${buildDir} on ${origin}, themes: ${THEMES.map((t) => t ?? 'default').join(', ')}`);
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 try {
   for (const [vpName, viewport] of Object.entries(VIEWPORTS)) {
     for (const theme of THEMES) {
-      for (const scenario of SCENARIOS) {
+      for (const scenario of SCENARIOS.filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))) {
         current = scenario;
         runCalls = 0;
         const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
