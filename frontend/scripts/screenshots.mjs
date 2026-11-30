@@ -134,7 +134,7 @@ const entry = (s, state, extra = {}) => ({
   estimated: false, effort_items: 320, assumed_sitting: false, has_items: true, ...extra
 });
 const fit = (extra = {}) => ({
-  fits: true, course_end: '2028-09-30', missing: [], late_attempts: [], needed_minutes_per_week: null, needed_pace_per_day: null, uses_measured_pace: false, ...extra
+  fits: true, course_end: '2028-09-30', missing: [], late_attempts: [], study_minutes_per_week: 360, needed_minutes_per_week: null, needed_pace_per_day: null, uses_measured_pace: false, ...extra
 });
 const plan = {
   entries: [
@@ -318,7 +318,7 @@ const SCENARIOS = [
   { name: 'plan', path: '/plan', wait: 'text=Termine' },
   { name: 'plan-fits', path: '/plan', plan: planAssumed, wait: 'text=passen bis zum' },
   { name: 'plan-nofit', path: '/plan', plan: planNoFit, wait: 'text=passen nicht bis zum' },
-  { name: 'plan-late', path: '/plan', plan: planLate, wait: 'text=Termin umbuchen' },
+  { name: 'plan-late', path: '/plan', plan: planLate, wait: 'text=Termin ändern' },
   { name: 'plan-measured', path: '/plan', plan: planMeasured, wait: 'text=Dein Tempo bisher' },
   { name: 'subject-expected', path: '/subjects/4', wait: 'text=geschätzt' },
   { name: 'subject-expected-set', path: '/subjects/3', wait: 'text=Erwartete Hefte' },
@@ -405,14 +405,18 @@ await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const origin = `http://127.0.0.1:${server.address().port}`;
 console.log(`serving ${buildDir} on ${origin}, themes: ${THEMES.map((t) => t ?? 'default').join(', ')}`);
 
-const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
+const browser = await chromium.launch({
+  ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
+  args: ['--lang=de-DE'],
+  env: { ...process.env, LANGUAGE: 'de' }
+});
 try {
   for (const [vpName, viewport] of Object.entries(VIEWPORTS)) {
     for (const theme of THEMES) {
       for (const scenario of SCENARIOS.filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))) {
         current = scenario;
         runCalls = 0;
-        const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
+        const context = await browser.newContext({ viewport, deviceScaleFactor: 2, locale: 'de-DE' });
         await context.clock.setFixedTime(TODAY);
         if (theme) await context.addInitScript((t) => localStorage.setItem('studyrun-theme', t), theme);
         const page = await context.newPage();
