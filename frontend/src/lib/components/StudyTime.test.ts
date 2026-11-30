@@ -106,11 +106,12 @@ describe('StudyTime', () => {
     expect(screen.getByText(/Kein Lehrgangsende bekannt/)).toBeInTheDocument();
   });
 
-  it('does not offer a course end before tomorrow', () => {
+  it('offers a course end from tomorrow up to ten years ahead', () => {
     vi.useFakeTimers({ now: new Date('2026-11-24T10:00:00Z'), toFake: ['Date'] });
     try {
       render(StudyTime, { props: { preferences: PREFS, onchange: vi.fn() } });
       expect(screen.getByLabelText('Lehrgangsende')).toHaveAttribute('min', '2026-11-25');
+      expect(screen.getByLabelText('Lehrgangsende')).toHaveAttribute('max', '2036-11-24');
     } finally {
       vi.useRealTimers();
     }

@@ -11,6 +11,8 @@
   const decimal = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 1 });
   const needed = $derived(fit.needed_minutes_per_week);
   const hours = $derived(needed === null ? '' : needed === 60 ? '1 Stunde' : `${decimal(needed / 60)} Stunden`);
+  const more = $derived(needed !== null && needed > fit.study_minutes_per_week);
+  const checked = $derived(fit.course_end !== null);
   const until = $derived(fit.course_end ? `bis zum Lehrgangsende (${deDate(fit.course_end)})` : 'in den Plan');
   const title = $derived.by(() => {
     if (fit.fits) {
@@ -35,7 +37,7 @@
   }
 </script>
 
-<section class="card stack fit" class:ok={fit.fits} class:bad={!fit.fits} role="status" aria-label="Passt der Plan?">
+<section class="card stack fit" class:ok={fit.fits && checked} class:bad={!fit.fits} role="status" aria-label="Passt der Plan?">
   <h2>{title}</h2>
   {#if fit.missing.length}
     <ul>
@@ -45,27 +47,30 @@
     </ul>
   {/if}
   {#if fit.late_attempts.length}
-    <p>Nach dem Lehrgangsende angemeldet: {fit.late_attempts.join(', ')} – Termin umbuchen.</p>
+    <p>Nach dem Lehrgangsende geplant oder angemeldet: {fit.late_attempts.join(', ')} – Termin ändern.</p>
   {/if}
   {#if fit.missing.length}
-    {#if needed !== null && fit.needed_pace_per_day !== null}
-      <p>Mit etwa {hours} pro Woche (≈ {decimal(fit.needed_pace_per_day)} neue Fragen pro Tag) würde es passen.</p>
+    {#if needed === null || fit.needed_pace_per_day === null}
+      <p>Auch mit 50 Stunden pro Woche passt es nicht. Prüfe das Lehrgangsende oder die erwarteten Hefte.</p>
+    {:else if !more && !fit.uses_measured_pace}
+      <p>Rechnerisch würde es schon mit etwa {hours} pro Woche passen; dein Plan scheitert an der Terminfolge, nicht an der Zeit.</p>
     {:else}
-      <p>Auch mit 30 Stunden pro Woche passt es nicht. Prüfe das Lehrgangsende oder die erwarteten Hefte.</p>
+      <p>Mit etwa {hours} pro Woche (≈ {decimal(fit.needed_pace_per_day)} neue Fragen pro Tag) würde es passen.</p>
     {/if}
   {/if}
   {#if !fit.fits && fit.uses_measured_pace}
     <p class="muted">
       Der Plan rechnet mit deinem gemessenen Tempo, nicht mit der Lernzeit.
       {#if needed !== null && fit.needed_pace_per_day !== null}
-        Mehr Lernzeit ändert den Plan erst, wenn du sie auch lernst. Dein Tempo bisher: {decimal(pace)} pro Tag, nötig: {decimal(fit.needed_pace_per_day)}.
+        {more ? 'Mehr Lernzeit ändert den Plan erst, wenn du sie auch lernst.' : 'Deine Lernzeit reicht dafür, wenn du sie auch lernst.'}
+        Dein Tempo bisher: {decimal(pace)} pro Tag, nötig: {decimal(fit.needed_pace_per_day)}.
       {/if}
     </p>
   {/if}
   {#if unchecked.length}
     <p class="muted">Nicht geprüft, weil Semesterstart, Termine oder Ergebnis fehlen: {unchecked.join(', ')}.</p>
   {/if}
-  {#if needed !== null}
+  {#if more}
     <div class="actions">
       <button type="button" class="primary" disabled={busy} onclick={apply}>{hours} pro Woche einstellen</button>
     </div>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, errorText, SessionExpiredError } from '#lib/api/client.ts';
   import type { Preferences, PreferencesIn } from '#lib/api/models.ts';
-  import { addDays, deDate, today } from '#lib/dates.ts';
+  import { addDays, addYears, deDate, today } from '#lib/dates.ts';
 
   let { preferences, onchange }: { preferences: Preferences; onchange: () => void } = $props();
 
@@ -53,7 +53,7 @@
       </label>
       <label>
         Lehrgangsende
-        <input type="date" min={addDays(today(), 1)} value={shownEnd} oninput={(e) => (courseEnd = e.currentTarget.value)} />
+        <input type="date" min={addDays(today(), 1)} max={addYears(today(), 10)} value={shownEnd} oninput={(e) => (courseEnd = e.currentTarget.value)} />
       </label>
     </div>
     <p class="muted">

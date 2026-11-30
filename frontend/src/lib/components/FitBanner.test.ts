@@ -32,14 +32,31 @@ describe('FitBanner', () => {
   });
 
   it('uses the singular for exactly one hour', async () => {
-    show({ fits: false, missing: ['Statistik'], needed_minutes_per_week: 60, needed_pace_per_day: 4 });
+    show({ fits: false, missing: ['Statistik'], study_minutes_per_week: 0, needed_minutes_per_week: 60, needed_pace_per_day: 4 });
     expect(screen.getByText(/Mit etwa 1 Stunde pro Woche/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '1 Stunde pro Woche einstellen' })).toBeInTheDocument();
   });
 
-  it('says so when the course end is unknown', () => {
+  it('says so when the course end is unknown and marks nothing as fitting', () => {
     show({ course_end: null });
-    expect(screen.getByText(/Ohne Lehrgangsende prüft der Plan nicht, ob alle Prüfungen passen/)).toBeInTheDocument();
+    const banner = screen.getByRole('status', { name: 'Passt der Plan?' });
+    expect(banner).toHaveTextContent(/Ohne Lehrgangsende prüft der Plan nicht, ob alle Prüfungen passen/);
+    expect(banner).not.toHaveClass('ok');
+    expect(banner).not.toHaveClass('bad');
+  });
+
+  it('marks a plan that fits until the course end', () => {
+    show();
+    expect(screen.getByRole('status', { name: 'Passt der Plan?' })).toHaveClass('ok');
+  });
+
+  it('blames the order of sittings when less time than set would fit', () => {
+    show({ fits: false, missing: ['Statistik'], study_minutes_per_week: 300, needed_minutes_per_week: 180, needed_pace_per_day: 5 });
+    expect(
+      screen.getByText('Rechnerisch würde es schon mit etwa 3 Stunden pro Woche passen; dein Plan scheitert an der Terminfolge, nicht an der Zeit.')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/würde es passen\./)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('names the exams that do not fit and the weekly time that would', () => {
@@ -83,7 +100,21 @@ describe('FitBanner', () => {
       { pace: 3.5 }
     );
     expect(screen.getByText(/Der Plan rechnet mit deinem gemessenen Tempo/)).toBeInTheDocument();
+    expect(screen.getByText(/Mehr Lernzeit ändert den Plan erst, wenn du sie auch lernst\./)).toBeInTheDocument();
     expect(screen.getByText(/Dein Tempo bisher: 3,5 pro Tag, nötig: 12,4\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '10 Stunden pro Woche einstellen' })).toBeInTheDocument();
+  });
+
+  it('offers no button once the set time would carry the needed pace', () => {
+    show(
+      { fits: false, missing: ['Statistik'], study_minutes_per_week: 600, needed_minutes_per_week: 600, needed_pace_per_day: 12.4, uses_measured_pace: true },
+      { pace: 3.5 }
+    );
+    expect(screen.getByText(/Mit etwa 10 Stunden pro Woche \(≈ 12,4 neue Fragen pro Tag\) würde es passen\./)).toBeInTheDocument();
+    expect(screen.getByText(/Deine Lernzeit reicht dafür, wenn du sie auch lernst\./)).toBeInTheDocument();
+    expect(screen.getByText(/Dein Tempo bisher: 3,5 pro Tag, nötig: 12,4\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Mehr Lernzeit/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('names the measured pace even when no study time would help', () => {
@@ -102,23 +133,23 @@ describe('FitBanner', () => {
     expect(screen.queryByText(/gemessenen Tempo/)).not.toBeInTheDocument();
   });
 
-  it('admits that even 30 hours would not do', () => {
+  it('admits that even 50 hours would not do', () => {
     show({ fits: false, missing: ['Statistik'] });
-    expect(screen.getByText(/Auch mit 30 Stunden pro Woche passt es nicht/)).toBeInTheDocument();
+    expect(screen.getByText(/Auch mit 50 Stunden pro Woche passt es nicht/)).toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('lists attempts after the course end separately and offers no time for them', () => {
     show({ fits: false, late_attempts: ['Recht', 'Marketing'] });
     expect(screen.getByText('Nicht alles passt zum Lehrgangsende (30.09.2028).')).toBeInTheDocument();
-    expect(screen.getByText('Nach dem Lehrgangsende angemeldet: Recht, Marketing – Termin umbuchen.')).toBeInTheDocument();
-    expect(screen.queryByText(/Auch mit 30 Stunden/)).not.toBeInTheDocument();
+    expect(screen.getByText('Nach dem Lehrgangsende geplant oder angemeldet: Recht, Marketing – Termin ändern.')).toBeInTheDocument();
+    expect(screen.queryByText(/Auch mit 50 Stunden/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('shows both lists when exams are missing and an attempt is late', () => {
     show({ fits: false, missing: ['Statistik'], late_attempts: ['Recht'], needed_minutes_per_week: 600, needed_pace_per_day: 12 });
     expect(screen.getByText('1 Prüfung passt nicht bis zum Lehrgangsende (30.09.2028).')).toBeInTheDocument();
-    expect(screen.getByText('Nach dem Lehrgangsende angemeldet: Recht – Termin umbuchen.')).toBeInTheDocument();
+    expect(screen.getByText('Nach dem Lehrgangsende geplant oder angemeldet: Recht – Termin ändern.')).toBeInTheDocument();
   });
 });

@@ -26,6 +26,7 @@ export function fit(extra: Partial<Fit> = {}): Fit {
     course_end: '2028-09-30',
     missing: [],
     late_attempts: [],
+    study_minutes_per_week: 360,
     needed_minutes_per_week: null,
     needed_pace_per_day: null,
     uses_measured_pace: false,

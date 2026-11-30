@@ -839,6 +839,8 @@ export interface components {
             missing: string[];
             /** Late Attempts */
             late_attempts: string[];
+            /** Study Minutes Per Week */
+            study_minutes_per_week: number;
             /** Needed Minutes Per Week */
             needed_minutes_per_week: number | null;
             /** Needed Pace Per Day */
