@@ -75,8 +75,8 @@ async def effort(session, subject):
     return await subject_effort(session, subject, await estimate_basis(session))
 
 
-def complete(items, booklets=1):
-    return Effort(items=items, booklets=booklets, missing_booklets=0, estimated_items=0)
+def complete(items):
+    return Effort(items=items, missing_booklets=0)
 
 
 async def test_counts_unseen_and_learning_items(db_session):
@@ -131,7 +131,7 @@ async def test_learned_material_has_no_effort(db_session):
 
 async def test_subject_without_booklet_expects_the_fallback(db_session):
     subject = await make_subject(db_session)
-    estimate = Effort(items=600, booklets=0, missing_booklets=3, estimated_items=600)
+    estimate = Effort(items=600, missing_booklets=3)
     assert await effort(db_session, subject) == estimate
     db_session.add(Module(name="Leer", position=0, subject_id=subject.id))
     await db_session.flush()
@@ -165,10 +165,8 @@ async def test_estimate_uses_the_mean_of_finished_booklets(db_session):
     assert basis.default_expected == 4
     assert basis.expected(without.id, None) == 4
     assert basis.expected(with_material.id, None) == 4
-    assert await effort(db_session, without) == Effort(
-        items=16, booklets=0, missing_booklets=4, estimated_items=16
-    )
-    assert await effort(db_session, with_material) == complete(3 + 3 + 20 + 2 * 2, booklets=4)
+    assert await effort(db_session, without) == Effort(items=16, missing_booklets=4)
+    assert await effort(db_session, with_material) == complete(3 + 3 + 20 + 2 * 2)
 
 
 async def test_finished_booklets_without_active_items_do_not_count(db_session):
@@ -204,11 +202,9 @@ async def test_expected_booklets_beyond_the_uploaded_ones_are_estimated(db_sessi
     basis = await estimate_basis(db_session)
     assert basis.expected(partial.id, 3) == 3
     assert basis.expected(fewer.id, 1) == 1
-    assert await effort(db_session, partial) == Effort(
-        items=6, booklets=1, missing_booklets=2, estimated_items=4
-    )
+    assert await effort(db_session, partial) == Effort(items=6, missing_booklets=2)
     assert await effort(db_session, unset) == complete(0)
-    assert await effort(db_session, fewer) == complete(0, booklets=2)
+    assert await effort(db_session, fewer) == complete(0)
 
 
 def test_default_expected_booklets():

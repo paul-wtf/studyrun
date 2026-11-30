@@ -104,9 +104,7 @@ async def subjects_with_items(session: AsyncSession) -> set[int]:
 @dataclass(frozen=True)
 class Effort:
     items: int
-    booklets: int
     missing_booklets: int
-    estimated_items: int
 
 
 async def subject_effort(session: AsyncSession, subject: Subject, basis: EstimateBasis) -> Effort:
@@ -137,10 +135,9 @@ async def subject_effort(session: AsyncSession, subject: Subject, basis: Estimat
         )
     )
     missing = basis.missing(subject.id, subject.expected_booklets)
-    estimated = round(missing * basis.items_per_booklet)
     return Effort(
-        items=(unlearned or 0) + ITEMS_PER_PAGE * int(pages or 0) + estimated,
-        booklets=basis.booklets.get(subject.id, 0),
+        items=(unlearned or 0)
+        + ITEMS_PER_PAGE * int(pages or 0)
+        + round(missing * basis.items_per_booklet),
         missing_booklets=missing,
-        estimated_items=estimated,
     )
