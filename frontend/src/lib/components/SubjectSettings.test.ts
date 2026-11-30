@@ -26,6 +26,38 @@ describe('SubjectSettings', () => {
     await fireEvent.input(screen.getByLabelText('Nicht vor'), { target: { value: '' } });
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }));
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ not_before: null, pass_mark: 50 });
+    expect(calls[0].body).toEqual({ not_before: null, pass_mark: 50, expected_booklets: null });
+  });
+
+  it('shows the effective default as the placeholder of the expected booklets', () => {
+    render(SubjectSettings, { subject: subject({ effective_expected_booklets: 3 }), onchange: vi.fn() });
+    const field = screen.getByLabelText('Erwartete Hefte');
+    expect(field).toHaveValue(null);
+    expect(field).toHaveAttribute('placeholder', '3');
+  });
+
+  it('saves the expected number of booklets', async () => {
+    const { calls } = mockApi({ 'PATCH /api/subjects/1': subject() });
+    render(SubjectSettings, { subject: subject(), onchange: vi.fn() });
+    await userEvent.type(screen.getByLabelText('Erwartete Hefte'), '4');
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toEqual({ not_before: null, pass_mark: 50, expected_booklets: 4 });
+  });
+
+  it('clears the expected booklets back to the default', async () => {
+    const { calls } = mockApi({ 'PATCH /api/subjects/1': subject() });
+    render(SubjectSettings, { subject: subject({ expected_booklets: 4 }), onchange: vi.fn() });
+    expect(screen.getByLabelText('Erwartete Hefte')).toHaveValue(4);
+    await userEvent.clear(screen.getByLabelText('Erwartete Hefte'));
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toMatchObject({ expected_booklets: null });
+  });
+
+  it('refuses a number of booklets outside 1 to 20', async () => {
+    render(SubjectSettings, { subject: subject(), onchange: vi.fn() });
+    await userEvent.type(screen.getByLabelText('Erwartete Hefte'), '21');
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled();
   });
 });

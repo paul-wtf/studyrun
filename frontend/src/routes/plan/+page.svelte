@@ -4,6 +4,7 @@
   import type { Plan, PlanEntry, Preferences, Progress, Subject } from '#lib/api/models.ts';
   import { deDate, deShort, monthLabel, today } from '#lib/dates.ts';
   import { STATE_LABEL } from '#lib/plan.ts';
+  import FitBanner from '#lib/components/FitBanner.svelte';
   import ConflictList from '#lib/components/ConflictList.svelte';
   import PlanEntryCard from '#lib/components/PlanEntryCard.svelte';
   import ProgressBars from '#lib/components/ProgressBars.svelte';
@@ -62,9 +63,7 @@
   const progressOf = (id: number) => progress?.subjects.find((p) => p.subject_id === id);
   const pace = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 1 });
 
-  const usesMeasuredPace = $derived(
-    plan !== null && preferences !== null && Math.abs(plan.pace_per_day - preferences.pace_per_day) > 1e-6
-  );
+  const counted = $derived(plan?.entries.filter((e) => e.state !== 'passed').length ?? 0);
 
   async function load() {
     try {
@@ -89,6 +88,7 @@
   <h1>Prüfungsplan</h1>
   {#if error}<p class="error">{error}</p>{/if}
   {#if plan}
+    {#if counted > 0}<FitBanner fit={plan.fit} count={counted} pace={plan.pace_per_day} onchange={load} />{/if}
     <ConflictList conflicts={plan.conflicts} />
     {#if preferences}<StudyTime {preferences} onchange={load} />{/if}
     {#if plan.entries.length === 0}
@@ -98,7 +98,7 @@
       </div>
     {:else}
       <p class="note">Tempo: {pace(plan.pace_per_day)} neue Fragen pro Tag. Höchstens eine Prüfung pro Monat, Anmeldung bis 21 Tage vorher.</p>
-      {#if usesMeasuredPace}
+      {#if plan.fit.uses_measured_pace && plan.fit.fits}
         <p class="note">Der Plan rechnet mit deinem gemessenen Tempo, nicht mit der Lernzeit.</p>
       {/if}
       {#if months.length}

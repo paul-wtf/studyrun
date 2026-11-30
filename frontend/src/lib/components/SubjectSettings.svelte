@@ -8,18 +8,22 @@
   let notBefore = $state(subject.not_before ?? '');
   // svelte-ignore state_referenced_locally
   let passMark = $state<number | null>(subject.pass_mark);
+  // svelte-ignore state_referenced_locally
+  let expected = $state<number | null>(subject.expected_booklets);
   let busy = $state(false);
   let error = $state('');
   let saved = $state(false);
 
-  const valid = $derived(passMark !== null && Number.isInteger(passMark) && passMark >= 1 && passMark <= 100);
+  const validMark = $derived(passMark !== null && Number.isInteger(passMark) && passMark >= 1 && passMark <= 100);
+  const validExpected = $derived(expected === null || (Number.isInteger(expected) && expected >= 1 && expected <= 20));
+  const valid = $derived(validMark && validExpected);
 
   async function save() {
     busy = true;
     error = '';
     saved = false;
     try {
-      await api.patch(`/api/subjects/${subject.id}`, { not_before: notBefore || null, pass_mark: passMark });
+      await api.patch(`/api/subjects/${subject.id}`, { not_before: notBefore || null, pass_mark: passMark, expected_booklets: expected });
       saved = true;
       onchange();
     } catch (e) {
@@ -39,6 +43,19 @@
     <label>
       Bestehensgrenze Bosskampf (%)
       <input type="number" min="1" max="100" step="1" bind:value={passMark} oninput={() => (saved = false)} />
+    </label>
+    <label>
+      Erwartete Hefte
+      <input
+        type="number"
+        inputmode="numeric"
+        min="1"
+        max="20"
+        step="1"
+        placeholder={String(subject.effective_expected_booklets)}
+        bind:value={expected}
+        oninput={() => (saved = false)}
+      />
     </label>
   </div>
   <div class="row">

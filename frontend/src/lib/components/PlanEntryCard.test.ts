@@ -118,6 +118,41 @@ describe('PlanEntryCard', () => {
     expect(screen.queryByRole('button', { name: 'Angemeldet' })).not.toBeInTheDocument();
   });
 
+  it('marks an estimated effort and says how to firm it up', () => {
+    show(planEntry({ ...proposed, estimated: true, effort_items: 600 }));
+    expect(screen.getByText('geschätzt: 600 Fragen')).toBeInTheDocument();
+    expect(screen.getByText(/Lade Hefte hoch oder trage die erwartete Anzahl bei „Erwartete Hefte“ ein/)).toBeInTheDocument();
+  });
+
+  it('formats a large estimate with a thousands separator', () => {
+    show(planEntry({ ...proposed, estimated: true, effort_items: 1250 }));
+    expect(screen.getByText('geschätzt: 1.250 Fragen')).toBeInTheDocument();
+  });
+
+  it('says nothing about an estimate for a complete subject', () => {
+    show();
+    expect(screen.queryByText(/geschätzt/)).not.toBeInTheDocument();
+  });
+
+  it('links the estimate hint to the subject when the card sits in a list', () => {
+    const entry = planEntry({ ...proposed, estimated: true, effort_items: 600 });
+    render(PlanEntryCard, { entry, subject: subject(), today: TODAY, onchange: vi.fn(), link: true });
+    expect(screen.getByRole('link', { name: 'Erwartete Hefte' })).toHaveAttribute('href', '/subjects/1');
+  });
+
+  it('shows an assumed sitting as expected and offers no registration for it', () => {
+    show(planEntry({ ...proposed, sitting: '2028-03-19', assumed_sitting: true }));
+    expect(screen.getByText('voraussichtlicher Termin, noch nicht veröffentlicht')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Angemeldet' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Anderen Termin wählen' })).toBeInTheDocument();
+  });
+
+  it('keeps the registration button for a published sitting', () => {
+    show();
+    expect(screen.queryByText(/voraussichtlicher Termin/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Angemeldet' })).toBeInTheDocument();
+  });
+
   it('marks a sitting that the current pace does not reach', () => {
     show({ ...proposed, feasible: false });
     expect(screen.getByText(/Beim aktuellen Tempo wird es knapp/)).toBeInTheDocument();

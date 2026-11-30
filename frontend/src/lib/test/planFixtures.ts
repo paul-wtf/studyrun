@@ -1,4 +1,4 @@
-import type { Conflict, PlanEntry, Subject } from '#lib/api/models.ts';
+import type { Conflict, Fit, PlanEntry, Subject } from '#lib/api/models.ts';
 
 export const TODAY = '2026-11-24';
 
@@ -16,6 +16,19 @@ export function planEntry(extra: Partial<PlanEntry> = {}): PlanEntry {
     effort_items: 100,
     assumed_sitting: false,
     has_items: true,
+    ...extra
+  };
+}
+
+export function fit(extra: Partial<Fit> = {}): Fit {
+  return {
+    fits: true,
+    course_end: '2028-09-30',
+    missing: [],
+    late_attempts: [],
+    needed_minutes_per_week: null,
+    needed_pace_per_day: null,
+    uses_measured_pace: false,
     ...extra
   };
 }

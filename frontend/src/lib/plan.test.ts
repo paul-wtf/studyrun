@@ -105,6 +105,26 @@ describe('focusSubject', () => {
     expect(focusSubject(p)?.subject_id).toBe(1);
   });
 
+  it('skips a subject without items so a run never stalls on an estimate', () => {
+    const p = plan(
+      [
+        entry(1, { study_from: TODAY, study_until: '2026-12-10', has_items: false, estimated: true }),
+        entry(2, { study_from: '2026-12-10', study_until: '2027-01-02' })
+      ],
+      [1, 2]
+    );
+    expect(focusSubject(p)?.subject_id).toBe(2);
+  });
+
+  it('skips a subject without items in the fallback too', () => {
+    const p = plan([entry(1, { has_items: false }), entry(2, { study_from: TODAY, study_until: TODAY })], [1, 2]);
+    expect(focusSubject(p)?.subject_id).toBe(2);
+  });
+
+  it('is undefined when no subject has items', () => {
+    expect(focusSubject(plan([entry(1, { has_items: false })], [1]))).toBeUndefined();
+  });
+
   it('is undefined without a study order', () => {
     expect(focusSubject(plan([entry(1)], []))).toBeUndefined();
   });

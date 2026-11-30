@@ -45,7 +45,7 @@ export function deadlinesSoon(entries: PlanEntry[], today: string, days = DEADLI
 export function focusSubject(plan: Plan): PlanEntry | undefined {
   const ordered = plan.order
     .map((id) => plan.entries.find((e) => e.subject_id === id))
-    .filter((e): e is PlanEntry => e !== undefined);
+    .filter((e): e is PlanEntry => e !== undefined && e.has_items);
   return ordered.find((e) => e.study_from !== null && e.study_until !== null && e.study_until > e.study_from) ?? ordered[0];
 }
 
