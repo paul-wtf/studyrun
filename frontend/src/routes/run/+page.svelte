@@ -60,7 +60,12 @@
     }
   }
 
-  onMount(async () => {
+  async function begin() {
+    summary = null;
+    run = null;
+    empty = false;
+    error = '';
+    note = '';
     try {
       const fresh = await start();
       subjectName = fresh.subject_name;
@@ -70,14 +75,16 @@
     } catch (e) {
       if (!(e instanceof SessionExpiredError)) error = errorText(e);
     }
-  });
+  }
+
+  onMount(begin);
 </script>
 
 {#if subjectName && !summary && !empty}
   <h1 class="title">Fach-Run: {subjectName}</h1>
 {/if}
 {#if summary}
-  <RunSummary {summary} back={subjectId === null ? '/' : `/subjects/${subjectId}`} />
+  <RunSummary {summary} back={subjectId === null ? '/' : `/subjects/${subjectId}`} onmore={begin} />
 {:else if empty && subjectId !== null}
   <div class="card stack">
     <h1>Für {subjectName ?? 'dieses Fach'} gibt es gerade nichts</h1>

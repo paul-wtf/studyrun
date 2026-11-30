@@ -27,7 +27,11 @@ const RUN = {
     }
   ]
 };
-const SUMMARY = { answered: 1, correct: 1, chapters_introduced: ['Die Zelle'], due_tomorrow: 2 };
+const SUMMARY = { answered: 1, correct: 1, chapters_introduced: ['Die Zelle'], due_tomorrow: 2, today_new: 4, target_new: 17 };
+const NEXT_RUN = {
+  id: 2,
+  entries: [{ n: 0, type: 'item', done: false, grading_unavailable: false, item: { id: 10, kind: 'true_false', statement: 'Eis ist kalt.', source: '/p#page=3' } }]
+};
 
 describe('run page', () => {
   afterEach(() => {
@@ -60,6 +64,36 @@ describe('run page', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Beenden' }));
     expect(await screen.findByText('1 von 1 richtig')).toBeInTheDocument();
     expect(calls.map((c) => c.path)).toEqual(['/api/runs', '/api/runs/1/finish']);
+  });
+
+  it('keeps learning with a new daily run while the target is open', async () => {
+    const runs = [RUN, NEXT_RUN];
+    const { calls } = mockApi({ 'POST /api/runs': () => runs.shift(), 'POST /api/runs/1/finish': SUMMARY });
+    render(Page);
+    await userEvent.click(await screen.findByRole('button', { name: 'Beenden' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Weiterlernen' }));
+    expect(await screen.findByText('Eis ist kalt.')).toBeInTheDocument();
+    expect(screen.queryByText('1 von 1 richtig')).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.path === '/api/runs').map((c) => c.body)).toEqual([undefined, undefined]);
+  });
+
+  it('keeps learning in the same subject after a subject run', async () => {
+    here.url = new URL('http://localhost/run?subject=3');
+    const runs = [{ ...RUN, subject_id: 3, subject_name: 'Rechnungswesen' }, { ...NEXT_RUN, subject_id: 3, subject_name: 'Rechnungswesen' }];
+    const { calls } = mockApi({ 'POST /api/runs': () => runs.shift(), 'POST /api/runs/1/finish': SUMMARY });
+    render(Page);
+    await userEvent.click(await screen.findByRole('button', { name: 'Beenden' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Weiterlernen' }));
+    expect(await screen.findByText('Eis ist kalt.')).toBeInTheDocument();
+    expect(calls.filter((c) => c.path === '/api/runs').map((c) => c.body)).toEqual([{ subject_id: 3 }, { subject_id: 3 }]);
+  });
+
+  it('does not offer Weiterlernen once the target is reached', async () => {
+    mockApi({ 'POST /api/runs': RUN, 'POST /api/runs/1/finish': { ...SUMMARY, today_new: 17 } });
+    render(Page);
+    await userEvent.click(await screen.findByRole('button', { name: 'Beenden' }));
+    expect(await screen.findByText('Für heute geschafft')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Weiterlernen' })).not.toBeInTheDocument();
   });
 
   it('shows an empty state when the server has no run to give', async () => {
