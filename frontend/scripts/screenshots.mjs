@@ -4,6 +4,10 @@
 //
 //   pnpm build
 //   NODE_PATH=<dir containing the playwright package> node scripts/screenshots.mjs build /tmp/shots
+//
+// Without a Playwright-managed Chromium, set CHROMIUM_PATH to a Chromium binary to launch instead
+// (it needs system fonts, or FONTCONFIG_FILE pointing at some, or no text renders). ONLY=a,b limits
+// the run to the named scenarios.
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -152,6 +156,7 @@ const progress = {
     goal: 4,
     done_count: 2
   },
+  today: { new: 6, target: 17 },
   subjects: subjects.map((s) => ({ subject_id: s.id, introduced: s.introduced_share, solid: s.introduced_share / 2 }))
 };
 const mocks = [
@@ -223,7 +228,8 @@ function base(method, path) {
   if (method === 'GET' && path === `/api/mock/${openMock.id}`) return json({ ...openMock, subject_id: 1, subject_name: subjects[0].name, finished: false, finishing: !current.expiredMock, expired: true, entries: [], result: null });
   if (method === 'GET' && path === '/api/semesters') return json(semesters);
   if (method === 'GET' && path === '/api/plan') return json(plan);
-  if (method === 'GET' && path === '/api/progress') return json(progress);
+  if (method === 'GET' && path === '/api/progress') return json(current.today ? { ...progress, today: current.today } : progress);
+  if (method === 'GET' && path === '/api/preferences') return json({ study_minutes_per_week: 360, study_days_per_week: 4, new_per_study_day: 17, pace_per_day: 9.7 });
   return undefined;
 }
 
@@ -269,7 +275,9 @@ const SCENARIOS = [
     name: 'run-stale', path: '/run', runs: [run(mc(0), tf(1)), run(done(mc(0)), tf(1))], answer: json({ detail: 'Schon beantwortet' }, 409),
     act: (page) => page.getByRole('button', { name: 'Werkstoffe' }).click(), wait: 'text=anderen Gerät'
   },
-  { name: 'run-summary', path: '/run', runs: [run(done(intro), done(mc(1)))], wait: 'text=Geschafft' },
+  { name: 'run-summary', path: '/run', runs: [run(done(intro), done(mc(1)))], wait: 'button:text-is("Weiterlernen")' },
+  { name: 'run-summary-done', path: '/run', runs: [run(done(intro), done(mc(1)))], today: { new: 17, target: 17 }, wait: 'text=Für heute geschafft' },
+  { name: 'home-target-reached', path: '/', today: { new: 17, target: 17 }, wait: 'text=Für heute geschafft' },
   { name: 'session-expired', path: '/modules', expired: true, wait: 'text=Sitzung abgelaufen' },
   { name: 'modules', path: '/modules', wait: 'a:text-is("Statistik")' },
   { name: 'module-detail', path: '/modules/1', wait: 'text=Rechtsformen' },
@@ -332,7 +340,8 @@ function api(method, path) {
     return 'status' in a ? a : json(a);
   }
   if (method === 'POST' && /\/finish$/.test(path)) {
-    return json({ answered: 9, correct: 7, chapters_introduced: ['Grundbegriffe der BWL'], due_tomorrow: 4 });
+    const today = current.today ?? progress.today;
+    return json({ answered: 9, correct: 7, chapters_introduced: ['Grundbegriffe der BWL'], due_tomorrow: 4, today_new: today.new, target_new: today.target });
   }
   return base(method, path) ?? json({ detail: `no fixture for ${method} ${path}` }, 404);
 }
@@ -358,11 +367,11 @@ await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const origin = `http://127.0.0.1:${server.address().port}`;
 console.log(`serving ${buildDir} on ${origin}, themes: ${THEMES.map((t) => t ?? 'default').join(', ')}`);
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 try {
   for (const [vpName, viewport] of Object.entries(VIEWPORTS)) {
     for (const theme of THEMES) {
-      for (const scenario of SCENARIOS) {
+      for (const scenario of SCENARIOS.filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))) {
         current = scenario;
         runCalls = 0;
         const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });

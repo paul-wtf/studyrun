@@ -22,6 +22,7 @@ from studyrun.models.db import (
 from studyrun.routes.modules import Session
 from studyrun.routes.runs import AppSettings, Now
 from studyrun.study.scheduling import retrievability
+from studyrun.study.target import get_preferences, new_per_study_day, today_new_count
 
 router = APIRouter()
 
@@ -45,8 +46,14 @@ class SubjectProgressOut(BaseModel):
     solid: float
 
 
+class TodayOut(BaseModel):
+    new: int
+    target: int
+
+
 class ProgressOut(BaseModel):
     week: WeekOut
+    today: TodayOut
     subjects: list[SubjectProgressOut]
 
 
@@ -60,6 +67,7 @@ def _share(part: int, whole: int) -> float:
 
 @router.get("/progress")
 async def get_progress(session: Session, settings: AppSettings, now: Now) -> ProgressOut:
+    prefs = await get_preferences(session, settings)
     zone = ZoneInfo(settings.timezone)
     today = now.astimezone(zone).date()
     monday = today - timedelta(days=today.weekday())
@@ -111,8 +119,12 @@ async def get_progress(session: Session, settings: AppSettings, now: Now) -> Pro
     return ProgressOut(
         week=WeekOut(
             days=week_days,
-            goal=settings.weekly_goal_days,
+            goal=prefs.study_days_per_week,
             done_count=sum(d.done for d in week_days),
+        ),
+        today=TodayOut(
+            new=await today_new_count(session, settings, now),
+            target=new_per_study_day(prefs, settings),
         ),
         subjects=[
             SubjectProgressOut(

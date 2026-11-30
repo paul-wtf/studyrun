@@ -20,6 +20,8 @@ const PLAN = {
 };
 const PROGRESS = { week: { days: [], goal: 4, done_count: 0 }, subjects: [{ subject_id: 1, introduced: 0.4, solid: 0.1 }, { subject_id: 2, introduced: 0, solid: 0 }] };
 
+const PREFS = { study_minutes_per_week: 360, study_days_per_week: 4, new_per_study_day: 17, pace_per_day: 9.7 };
+
 describe('plan page', () => {
   beforeEach(() => vi.useFakeTimers({ now: new Date('2026-11-24T10:00:00Z'), toFake: ['Date'] }));
   afterEach(() => {
@@ -28,7 +30,7 @@ describe('plan page', () => {
   });
 
   it('puts the conflicts on top, then the timeline and a card per subject in study order', async () => {
-    mockApi({ 'GET /api/plan': PLAN, 'GET /api/subjects': SUBJECTS, 'GET /api/progress': PROGRESS });
+    mockApi({ 'GET /api/plan': PLAN, 'GET /api/subjects': SUBJECTS, 'GET /api/progress': PROGRESS, 'GET /api/preferences': PREFS });
     render(Page);
     const conflicts = await screen.findByRole('region', { name: 'Konflikte' });
     const timeline = screen.getByRole('region', { name: 'Termine' });
@@ -37,8 +39,21 @@ describe('plan page', () => {
     expect(screen.getByText(/3,5 neue Fragen pro Tag\./)).toBeInTheDocument();
   });
 
+  it('says so when the plan uses the measured pace instead of the study time', async () => {
+    mockApi({ 'GET /api/plan': PLAN, 'GET /api/subjects': SUBJECTS, 'GET /api/progress': PROGRESS, 'GET /api/preferences': PREFS });
+    render(Page);
+    expect(await screen.findByText(/Der Plan rechnet mit deinem gemessenen Tempo/)).toBeInTheDocument();
+  });
+
+  it('stays quiet about the pace source when the plan follows the study time', async () => {
+    mockApi({ 'GET /api/plan': { ...PLAN, pace_per_day: 9.7 }, 'GET /api/subjects': SUBJECTS, 'GET /api/progress': PROGRESS, 'GET /api/preferences': PREFS });
+    render(Page);
+    await screen.findByText(/9,7 neue Fragen pro Tag\./);
+    expect(screen.queryByText(/gemessenen Tempo/)).not.toBeInTheDocument();
+  });
+
   it('shows the coming sittings by month with the subjects and which one is taken', async () => {
-    mockApi({ 'GET /api/plan': PLAN, 'GET /api/subjects': SUBJECTS, 'GET /api/progress': PROGRESS });
+    mockApi({ 'GET /api/plan': PLAN, 'GET /api/subjects': SUBJECTS, 'GET /api/progress': PROGRESS, 'GET /api/preferences': PREFS });
     render(Page);
     const timeline = await screen.findByRole('region', { name: 'Termine' });
     const months = within(timeline).getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
@@ -55,7 +70,7 @@ describe('plan page', () => {
     const { calls } = mockApi({
       'GET /api/plan': PLAN,
       'GET /api/subjects': SUBJECTS,
-      'GET /api/progress': PROGRESS,
+      'GET /api/progress': PROGRESS, 'GET /api/preferences': PREFS,
       'POST /api/subjects/1/attempts': { id: 1, sitting: '2027-01-31', status: 'registered' }
     });
     render(Page);
@@ -64,8 +79,54 @@ describe('plan page', () => {
     await vi.waitFor(() => expect(calls.filter((c) => c.path === '/api/plan')).toHaveLength(2));
   });
 
+  it('shows the study time setting above the timeline', async () => {
+    mockApi({ 'GET /api/plan': PLAN, 'GET /api/subjects': SUBJECTS, 'GET /api/progress': PROGRESS, 'GET /api/preferences': PREFS });
+    render(Page);
+    const setting = await screen.findByRole('region', { name: 'Lernzeit' });
+    const timeline = screen.getByRole('region', { name: 'Termine' });
+    expect(within(setting).getByLabelText('Lernzeit pro Woche (Stunden)')).toHaveValue(6);
+    expect(within(setting).getByText(/≈ 17 neue Fragen pro Lerntag/)).toBeInTheDocument();
+    expect(setting.compareDocumentPosition(timeline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('still shows the plan without the study time card when the preferences fail to load', async () => {
+    mockApi({
+      'GET /api/plan': PLAN,
+      'GET /api/subjects': SUBJECTS,
+      'GET /api/progress': PROGRESS,
+      'GET /api/preferences': new Response(JSON.stringify({ detail: 'kaputt' }), { status: 500, headers: { 'content-type': 'application/json' } })
+    });
+    render(Page);
+    expect(await screen.findByRole('region', { name: 'Termine' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Lernzeit' })).not.toBeInTheDocument();
+    expect(screen.queryByText('kaputt')).not.toBeInTheDocument();
+  });
+
+  it('saves the study time and reloads the plan with the new pace', async () => {
+    let saved = false;
+    const { calls } = mockApi({
+      'GET /api/plan': () => ({ ...PLAN, pace_per_day: saved ? 12.5 : 3.5 }),
+      'GET /api/subjects': SUBJECTS,
+      'GET /api/progress': PROGRESS,
+      'GET /api/preferences': () => (saved ? { ...PREFS, study_minutes_per_week: 480, new_per_study_day: 23, pace_per_day: 12.5 } : PREFS),
+      'PUT /api/preferences': () => {
+        saved = true;
+        return { ...PREFS, study_minutes_per_week: 480, new_per_study_day: 23, pace_per_day: 12.5 };
+      }
+    });
+    render(Page);
+    const hours = await screen.findByLabelText('Lernzeit pro Woche (Stunden)');
+    await userEvent.clear(hours);
+    await userEvent.type(hours, '8');
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    expect(await screen.findByText(/12,5 neue Fragen pro Tag\./)).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ study_minutes_per_week: 480, study_days_per_week: 4 });
+    expect(calls.filter((c) => c.path === '/api/plan')).toHaveLength(2);
+    expect(screen.getByText(/≈ 23 neue Fragen pro Lerntag, Tempo 12,5 pro Tag/)).toBeInTheDocument();
+  });
+
   it('invites an import when there are no subjects', async () => {
-    mockApi({ 'GET /api/plan': { entries: [], conflicts: [], order: [], pace_per_day: 4 }, 'GET /api/subjects': [], 'GET /api/progress': PROGRESS });
+    mockApi({ 'GET /api/plan': { entries: [], conflicts: [], order: [], pace_per_day: 4 }, 'GET /api/subjects': [], 'GET /api/progress': PROGRESS, 'GET /api/preferences': PREFS });
     render(Page);
     expect(await screen.findByRole('link', { name: 'Prüfungsplan importieren' })).toHaveAttribute('href', '/subjects');
   });
@@ -86,7 +147,7 @@ describe('plan page', () => {
         ]
       },
       'GET /api/subjects': [...SUBJECTS, ...extra],
-      'GET /api/progress': PROGRESS
+      'GET /api/progress': PROGRESS, 'GET /api/preferences': PREFS
     });
     render(Page);
     await screen.findByRole('region', { name: 'Termine' });

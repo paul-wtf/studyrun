@@ -1,14 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, errorText, SessionExpiredError } from '#lib/api/client.ts';
-  import type { Plan, PlanEntry, Progress, Subject } from '#lib/api/models.ts';
+  import type { Plan, PlanEntry, Preferences, Progress, Subject } from '#lib/api/models.ts';
   import { deDate, deShort, monthLabel, today } from '#lib/dates.ts';
   import { STATE_LABEL } from '#lib/plan.ts';
   import ConflictList from '#lib/components/ConflictList.svelte';
   import PlanEntryCard from '#lib/components/PlanEntryCard.svelte';
   import ProgressBars from '#lib/components/ProgressBars.svelte';
+  import StudyTime from '#lib/components/StudyTime.svelte';
 
   let plan = $state<Plan | null>(null);
+  let preferences = $state<Preferences | null>(null);
   let subjects = $state<Subject[]>([]);
   let progress = $state<Progress | null>(null);
   let error = $state('');
@@ -60,12 +62,20 @@
   const progressOf = (id: number) => progress?.subjects.find((p) => p.subject_id === id);
   const pace = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 1 });
 
+  const usesMeasuredPace = $derived(
+    plan !== null && preferences !== null && Math.abs(plan.pace_per_day - preferences.pace_per_day) > 1e-6
+  );
+
   async function load() {
     try {
-      [plan, subjects, progress] = await Promise.all([
+      [plan, subjects, progress, preferences] = await Promise.all([
         api.get<Plan>('/api/plan'),
         api.get<Subject[]>('/api/subjects'),
-        api.get<Progress>('/api/progress')
+        api.get<Progress>('/api/progress'),
+        api.get<Preferences>('/api/preferences').catch((e) => {
+          if (e instanceof SessionExpiredError) throw e;
+          return null;
+        })
       ]);
     } catch (e) {
       if (!(e instanceof SessionExpiredError)) error = errorText(e);
@@ -80,6 +90,7 @@
   {#if error}<p class="error">{error}</p>{/if}
   {#if plan}
     <ConflictList conflicts={plan.conflicts} />
+    {#if preferences}<StudyTime {preferences} onchange={load} />{/if}
     {#if plan.entries.length === 0}
       <div class="card stack">
         <p>Noch keine Fächer im Plan.</p>
@@ -87,6 +98,9 @@
       </div>
     {:else}
       <p class="note">Tempo: {pace(plan.pace_per_day)} neue Fragen pro Tag. Höchstens eine Prüfung pro Monat, Anmeldung bis 21 Tage vorher.</p>
+      {#if usesMeasuredPace}
+        <p class="note">Der Plan rechnet mit deinem gemessenen Tempo, nicht mit der Lernzeit.</p>
+      {/if}
       {#if months.length}
         <section class="card timeline" aria-labelledby="timeline-title">
           <h2 id="timeline-title">Termine</h2>

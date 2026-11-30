@@ -20,6 +20,14 @@ PRICES: dict[str, ModelPrice] = {
 }
 
 
+MIN_STUDY_MINUTES = 60
+MAX_STUDY_MINUTES = 3000
+
+# Estimated minutes per answer, not measured.
+ITEM_MINUTES: dict[str, float] = {"mc": 0.7, "true_false": 0.5, "cloze": 0.8, "free": 2.5}
+ITEM_MIX: dict[str, float] = {"mc": 0.5, "true_false": 0.15, "cloze": 0.15, "free": 0.2}
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="STUDYRUN_",
@@ -48,6 +56,9 @@ class Settings(BaseSettings):
     run_review_cap: int = Field(default=8, ge=0)
     weekly_goal_days: int = Field(default=4, ge=1, le=7)
     run_new_items: int = Field(default=4, ge=0)
+    study_minutes_per_week: int = Field(default=360, ge=MIN_STUDY_MINUTES, le=MAX_STUDY_MINUTES)
+    # Reviews per new item over its first weeks with FSRS at 90 % retention.
+    review_factor: float = Field(default=4, ge=0)
 
     max_chapter_pages: int = Field(default=40, ge=1)
     chapter_window_pages: int = Field(default=15, ge=1)

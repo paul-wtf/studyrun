@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api, ApiError, errorText, SessionExpiredError } from '#lib/api/client.ts';
   import type { Run, RunSummaryData } from '#lib/api/models.ts';
@@ -12,7 +13,7 @@
   import RunSummary from '#lib/components/RunSummary.svelte';
 
   const param = page.url.searchParams.get('subject');
-  const subjectId = param && /^\d+$/.test(param) ? Number(param) : null;
+  let subjectId = $state<number | null>(param && /^\d+$/.test(param) ? Number(param) : null);
   const start = () => api.post<Run>('/api/runs', subjectId === null ? undefined : { subject_id: subjectId });
 
   let run = $state<Run | null>(null);
@@ -60,7 +61,12 @@
     }
   }
 
-  onMount(async () => {
+  async function begin() {
+    summary = null;
+    run = null;
+    empty = false;
+    error = '';
+    note = '';
     try {
       const fresh = await start();
       subjectName = fresh.subject_name;
@@ -70,19 +76,29 @@
     } catch (e) {
       if (!(e instanceof SessionExpiredError)) error = errorText(e);
     }
-  });
+  }
+
+  function startDaily() {
+    subjectId = null;
+    subjectName = null;
+    void goto('/run', { replaceState: true });
+    void begin();
+  }
+
+  onMount(begin);
 </script>
 
 {#if subjectName && !summary && !empty}
   <h1 class="title">Fach-Run: {subjectName}</h1>
 {/if}
 {#if summary}
-  <RunSummary {summary} back={subjectId === null ? '/' : `/subjects/${subjectId}`} />
+  <RunSummary {summary} back={subjectId === null ? '/' : `/subjects/${subjectId}`} onmore={begin} />
 {:else if empty && subjectId !== null}
   <div class="card stack">
     <h1>Für {subjectName ?? 'dieses Fach'} gibt es gerade nichts</h1>
     <p>Es ist nichts fällig und kein neues Kapitel bereit. Prüf beim Fach, ob alle Module zugeordnet sind und Fragen haben.</p>
-    <a class="btn primary block" href="/subjects/{subjectId}">Zum Fach</a>
+    <button class="primary block" type="button" onclick={startDaily}>Tagesrun starten</button>
+    <a class="btn block" href="/subjects/{subjectId}">Zum Fach</a>
   </div>
 {:else if empty}
   <div class="card stack">

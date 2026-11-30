@@ -130,6 +130,8 @@ async def test_empty_run_is_not_persisted(api, db_session, clock):
         "subject_id": None,
         "subject_name": None,
         "entries": [],
+        "today_new": 0,
+        "target_new": 17,
     }
     assert (await db_session.scalars(select(Run))).all() == []
     await seed(db_session)
@@ -364,6 +366,21 @@ async def test_finish_partial_run(api, db_session, clock):
     assert body["chapters_introduced"] == [chapter.title]
     assert body["due_tomorrow"] == 3
     assert (await db_session.scalars(select(ReviewLog))).all().__len__() == 1
+
+
+async def test_runs_report_todays_new_items_against_the_target(api, db_session, clock):
+    client, _ = api
+    _, mc, _ = await seed(db_session, introduced=True)
+    await client.put("/api/preferences", json={"study_minutes_per_week": 60})
+    run = await start(client)
+    assert (run["today_new"], run["target_new"]) == (0, 2)
+    await client.post(
+        f"/api/runs/{run['id']}/entries/{index_of(run, mc.id)}/answer",
+        json={"answer": {"choice": 2}},
+    )
+    assert (await current(client))["today_new"] == 1
+    body = (await client.post(f"/api/runs/{run['id']}/finish")).json()
+    assert (body["today_new"], body["target_new"]) == (1, 2)
 
 
 async def test_finish_caps_due_tomorrow(api, db_session, clock):

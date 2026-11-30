@@ -16,7 +16,7 @@ const week = (done: boolean[]) => ({
   goal: 4,
   done_count: done.filter(Boolean).length
 });
-const PROGRESS = { week: week([true, true, false, false, false, false, false]), subjects: [] };
+const PROGRESS = { week: week([true, true, false, false, false, false, false]), today: { new: 6, target: 17 }, subjects: [] };
 
 const BASE = {
   'GET /api/costs': COSTS,
@@ -81,6 +81,22 @@ describe('home', () => {
     render(Page);
     expect(await screen.findByRole('list', { name: 'Diese Woche' })).toBeInTheDocument();
     expect(screen.getByText('2 von 4 Tagen')).toBeInTheDocument();
+  });
+
+  it('shows today against the target of new questions', async () => {
+    mockApi({ ...BASE });
+    render(Page);
+    expect(await screen.findByText('Heute: 6 von 17 neuen Fragen')).toBeInTheDocument();
+    const bar = screen.getByRole('progressbar', { name: 'Neue Fragen heute' });
+    expect(bar).toHaveAttribute('aria-valuenow', '6');
+    expect(bar).toHaveAttribute('aria-valuemax', '17');
+  });
+
+  it('marks the target as reached', async () => {
+    mockApi({ ...BASE, 'GET /api/progress': { ...PROGRESS, today: { new: 17, target: 17 } } });
+    render(Page);
+    expect(await screen.findByText('Heute: 17 von 17 neuen Fragen')).toBeInTheDocument();
+    expect(screen.getByText('Für heute geschafft')).toBeInTheDocument();
   });
 
   it('warns about registration deadlines within 14 days', async () => {

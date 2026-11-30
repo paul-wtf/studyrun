@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
+from studyrun.config import ITEM_MIX
 from studyrun.content.schemas import ItemUnion
 
 ITEMS_PER_PAGE = 2
@@ -79,9 +80,9 @@ def _pages(first_page: int, last_page: int) -> str:
 
 def generation_request(title: str, first_page: int, last_page: int) -> str:
     total = item_count(first_page, last_page)
-    true_false = round(total * 0.15)
-    cloze = round(total * 0.15)
-    mc = round(total * 0.5)
+    true_false = round(total * ITEM_MIX["true_false"])
+    cloze = round(total * ITEM_MIX["cloze"])
+    mc = round(total * ITEM_MIX["mc"])
     free = total - mc - true_false - cloze
     return (
         f"Kapitel: {title}\n\n{_pages(first_page, last_page)} source_page liegt also "

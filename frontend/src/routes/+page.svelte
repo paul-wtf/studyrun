@@ -96,6 +96,23 @@
   {:else if ready !== null || resume || error}
     <a class="btn primary block start" href="/run">{resume ? 'Run fortsetzen' : 'Run starten'}</a>
   {/if}
+  {#if progress}
+    <section class="card today" aria-labelledby="today-title">
+      <h2 id="today-title">Tagesziel</h2>
+      <p><strong>Heute: {progress.today.new} von {progress.today.target} neuen Fragen</strong></p>
+      <div
+        class="bar"
+        role="progressbar"
+        aria-label="Neue Fragen heute"
+        aria-valuemin="0"
+        aria-valuemax={progress.today.target}
+        aria-valuenow={Math.min(progress.today.new, progress.today.target)}
+      >
+        <div class="fill" style:width="{Math.min(100, (progress.today.new / Math.max(1, progress.today.target)) * 100)}%"></div>
+      </div>
+      {#if progress.today.new >= progress.today.target}<p class="muted">Für heute geschafft</p>{/if}
+    </section>
+  {/if}
   {#if openRuns.length}
     <section class="card stack open-runs" aria-labelledby="open-runs-title">
       <h2 id="open-runs-title">Offene Fach-Runs</h2>
@@ -141,6 +158,10 @@
 
 <style>
   .start { min-height: 96px; font-size: 1.4rem; border-radius: var(--r-lg); box-shadow: var(--glass-shadow); }
+  .today p { margin: 0 0 0.5rem; }
+  .today .bar { height: 8px; border-radius: 2px; background: var(--surface0); overflow: hidden; }
+  .today .fill { height: 100%; background: var(--accent); transition: width var(--dur) var(--ease-out); }
+  .today .muted { margin: 0.5rem 0 0; }
   .spend { padding: 0.9rem 1.25rem; }
   .spend p { margin: 0; }
   h2 { font-size: 1rem; color: var(--text-muted); margin: 0 0 0.5rem; }

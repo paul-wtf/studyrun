@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from studyrun.ai.clock import local_day_bounds
 from studyrun.config import Settings
 from studyrun.models.db import ReviewLog
+from studyrun.study.target import get_preferences, pace_per_day
 
 WINDOW_DAYS = 28
 MIN_STUDY_DAYS = 7
@@ -33,5 +34,9 @@ async def measured_pace(session: AsyncSession, settings: Settings, now: datetime
         .where(first_seen.c.at >= start, first_seen.c.at < end)
     )
     if (study_days or 0) >= MIN_STUDY_DAYS and learned:
-        return learned / WINDOW_DAYS
-    return max(settings.run_new_items, 1) * settings.weekly_goal_days / 7
+        first_log = await session.scalar(select(func.min(ReviewLog.answered_at)))
+        tz = ZoneInfo(settings.timezone)
+        first_log_day = (first_log or now).astimezone(tz).date()
+        age = (now.astimezone(tz).date() - first_log_day).days + 1
+        return learned / min(WINDOW_DAYS, age)
+    return pace_per_day(await get_preferences(session, settings), settings)

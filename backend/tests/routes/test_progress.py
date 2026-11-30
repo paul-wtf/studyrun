@@ -56,6 +56,30 @@ async def test_several_reviews_on_one_day_count_once(api, db_session):
     assert body["week"]["done_count"] == 1
 
 
+async def test_today_counts_new_items_against_the_target(api, db_session):
+    client, app = api
+    chapter = await make_chapter(db_session, await make_module(db_session))
+    repeated = await make_item(db_session, chapter)
+    await log_review(db_session, repeated, berlin(11, 24, 23, 30))
+    await log_review(db_session, repeated, berlin(11, 25, 0, 10))
+    for _ in range(2):
+        await log_review(db_session, await make_item(db_session, chapter), berlin(11, 25, 0, 10))
+
+    app.dependency_overrides[get_now] = lambda: berlin(11, 24, 23, 50)
+    assert (await client.get("/api/progress")).json()["today"] == {"new": 1, "target": 17}
+    app.dependency_overrides[get_now] = lambda: berlin(11, 25, 0, 20)
+    assert (await client.get("/api/progress")).json()["today"] == {"new": 2, "target": 17}
+    await client.put("/api/preferences", json={"study_minutes_per_week": 60})
+    assert (await client.get("/api/progress")).json()["today"]["target"] == 2
+
+
+async def test_week_goal_follows_the_study_days(api):
+    client, app = api
+    app.dependency_overrides[get_now] = lambda: berlin(11, 25, 12)
+    await client.put("/api/preferences", json={"study_days_per_week": 5})
+    assert (await client.get("/api/progress")).json()["week"]["goal"] == 5
+
+
 async def test_week_across_the_autumn_dst_change(api, db_session):
     client, app = api
     app.dependency_overrides[get_now] = lambda: berlin(10, 26, 12)

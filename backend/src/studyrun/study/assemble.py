@@ -27,6 +27,7 @@ from studyrun.models.db import (
 )
 from studyrun.planning import current_plan, local_today
 from studyrun.planning.planner import REGISTRATION_DAYS
+from studyrun.study.target import get_preferences, new_per_study_day, today_new_count
 
 RunEntry = dict[str, Any]
 
@@ -238,19 +239,49 @@ async def _daily_plan(
     return [*current.plan.order, *(s.id for s in rest), None], windows
 
 
-async def open_items(session: AsyncSession, settings: Settings, now: datetime) -> frozenset[int]:
+async def _open_run_items(
+    session: AsyncSession, settings: Settings, now: datetime
+) -> frozenset[int]:
     runs = await session.scalars(
         select(Run).where(Run.finished_at.is_(None), Run.local_date == local_today(settings, now))
-    )
-    mocks = await session.scalars(
-        select(MockExam.entries).where(MockExam.finished_at.is_(None), MockExam.deadline > now)
     )
     return frozenset(
         entry["item_id"]
         for run in runs
         for entry in run.entries
         if entry["type"] == "item" and not entry.get("done")
-    ) | frozenset(entry["item_id"] for entries in mocks for entry in entries)
+    )
+
+
+async def _open_mock_items(session: AsyncSession, now: datetime) -> frozenset[int]:
+    mocks = await session.scalars(
+        select(MockExam.entries).where(MockExam.finished_at.is_(None), MockExam.deadline > now)
+    )
+    return frozenset(entry["item_id"] for entries in mocks for entry in entries)
+
+
+async def open_items(session: AsyncSession, settings: Settings, now: datetime) -> frozenset[int]:
+    return await _open_run_items(session, settings, now) | await _open_mock_items(session, now)
+
+
+async def _new_allowance(
+    session: AsyncSession, settings: Settings, now: datetime, run_items: frozenset[int]
+) -> int:
+    target = new_per_study_day(await get_preferences(session, settings), settings)
+    reserved = 0
+    if run_items:
+        reserved = (
+            await session.scalar(
+                select(func.count())
+                .select_from(Item)
+                .where(
+                    Item.id.in_(run_items),
+                    ~select(ReviewState.item_id).where(ReviewState.item_id == Item.id).exists(),
+                )
+            )
+            or 0
+        )
+    return max(0, target - await today_new_count(session, settings, now) - reserved)
 
 
 def _interleave(picks: list[_Pick]) -> list[_Pick]:
@@ -282,27 +313,31 @@ async def build_run(
     else:
         groups, windows = [subject_id], [(subject_id, None)]
         scope = groups
-    blocked = await open_items(session, settings, now)
+    run_items = await _open_run_items(session, settings, now)
+    blocked = run_items | await _open_mock_items(session, now)
     picks = await _due_items(session, cutoff, settings.run_review_cap, scope, blocked)
     intro_chapter_id: int | None = None
-    intake = await _due_count(session, cutoff, scope) <= settings.run_review_cap
+    allowance = await _new_allowance(session, settings, now, run_items)
+    intake = allowance > 0 and await _due_count(session, cutoff, scope) <= settings.run_review_cap
 
     room = settings.run_review_cap - len(picks)
     if windows and room > 0:
         picks += await _upcoming_items(session, cutoff, windows, room, blocked)
 
+    new: list[_Pick] = []
     focus = await _focus(session, groups) if intake else None
     if focus is not None:
         module_id, next_chapter = focus
         taken = blocked | {p.item_id for p in picks}
+        take = min(settings.run_new_items, allowance)
         new = [
             p
             for p in await _unseen_items(
                 session, module_id=module_id, chapter_id=None, introduced=True
             )
             if p.item_id not in taken
-        ][: settings.run_new_items]
-        if len(new) < settings.run_new_items and next_chapter is not None:
+        ][:take]
+        if len(new) < take and next_chapter is not None:
             intro_chapter_id = next_chapter.id
             fresh = [
                 p
@@ -311,7 +346,7 @@ async def build_run(
                 )
                 if p.item_id not in taken
             ]
-            new += fresh[: settings.run_new_items - len(new)]
+            new += fresh[: take - len(new)]
         picks += new
 
     if not any(p.kind == ItemKind.free for p in picks):
@@ -321,7 +356,7 @@ async def build_run(
             for p in await _due_items(session, cutoff, None, scope)
             if p.kind == ItemKind.free and p.item_id not in taken
         ]
-        if not free and intake:
+        if not free and intake and len(new) < allowance:
             unseen = await _unseen_items(
                 session, module_id=None, chapter_id=None, introduced=True, scope=groups
             )
