@@ -3,7 +3,8 @@
 A single-user study app. You upload a course booklet as a PDF, studyrun splits it into
 chapters, has Claude generate and verify practice items per chapter, and schedules them as
 daily runs with spaced repetition (FSRS). Free-text answers are graded by Claude. The UI and
-all generated content are German.
+all generated content are German. A weekly study time (default 6 hours over 4 days) sets the
+daily target of new items and the planner's pace until there is enough history.
 
 - `backend/`: FastAPI, SQLAlchemy, Alembic, PostgreSQL. A worker inside the API process
   drives generation and verification through the Message Batches API.
@@ -84,10 +85,16 @@ All settings are environment variables with the prefix `STUDYRUN_`.
 | `STUDYRUN_GENERATION_MAX_IN_FLIGHT` | `3` | Chapters with an open batch at once |
 | `STUDYRUN_RUN_REVIEW_CAP` | `8` | Reviews per run |
 | `STUDYRUN_RUN_NEW_ITEMS` | `4` | New items per run |
-| `STUDYRUN_WEEKLY_GOAL_DAYS` | `4` | Study days per week for the weekly goal; also sets the planner's pace until there is history |
+| `STUDYRUN_WEEKLY_GOAL_DAYS` | `4` | Seeds the study days per week (1 to 7) |
+| `STUDYRUN_STUDY_MINUTES_PER_WEEK` | `360` | Seeds the weekly study time in minutes (60 to 3000) |
+| `STUDYRUN_REVIEW_FACTOR` | `4` | Reviews per new item over its first weeks; the study time is split by `1 + factor` to get the daily target of new items |
 | `STUDYRUN_MAX_CHAPTER_PAGES` | `40` | Chapters longer than this are split into windows |
 | `STUDYRUN_CHAPTER_WINDOW_PAGES` | `15` | Window size for split chapters |
 | `STUDYRUN_UPLOAD_MAX_BYTES` | `52428800` | Largest accepted upload (50 MiB) |
+
+`STUDYRUN_WEEKLY_GOAL_DAYS` and `STUDYRUN_STUDY_MINUTES_PER_WEEK` only seed the preferences
+row the first time it is needed. After that, the weekly study time and study days set on
+the plan page win, and changing the environment has no effect.
 
 The caps above only count calls studyrun has recorded. When a batch submission times out
 and is retried, the first attempt can still have created a batch that studyrun never

@@ -39,15 +39,26 @@ He has 5 to 10 hours a week and wants to use 6 of them in studyrun.
   `review_factor = 4` (reviews per new item over its first weeks with FSRS at
   90 % retention), and `avg_item_minutes ≈ 1.0` from the item mix (mc 0.7,
   true/false 0.5, cloze 0.8, free 2.5, weighted by the generated mix).
-  At 6 hours and 4 days this gives about 18 new items per study day, or about
-  10 per calendar day.
+  The mix gives about 1.05 minutes per item. At 6 hours and 4 days that is
+  90 minutes per study day, so floor(90 / (5 × 1.045)) = 17 new items per
+  study day, or about 9.7 per calendar day (17 × 4 / 7).
+  The practice minutes per kind are the time for a quick answer with instant
+  feedback. They differ from the mock exam's minutes (mc 1.5, true/false 1.0,
+  cloze 2.0, free 6.0), which are the time budgeted per item under exam
+  conditions to fill the exam's duration. The two serve different purposes
+  and are not meant to match.
 - **Intake.** Daily runs keep their size. New items (and chapter intros)
   stop for the day once today's new items reach the target; later runs that
-  day bring reviews and pull-forward only.
+  day bring reviews and pull-forward only. Today's new items are the items
+  whose first answer falls on today's Berlin day, whatever the run kind.
+  Answers in a mock exam are recorded like any other answer, so an item first
+  seen in a mock exam counts toward today's new items and toward the measured
+  pace.
 - **Planner pace.** The fallback pace becomes the target per calendar day
   (`new_per_study_day × study_days_per_week / 7`) instead of
   `run_new_items × weekly_goal_days / 7`. The measured pace stays the source
-  once it exists.
+  once it exists: items first seen in the last 28 days divided by the days
+  since the first review (at most 28), once there are 7 study days.
 - **UI.** The plan page shows the setting with an edit field and the derived
   pace. The home screen shows "Heute: x von N neuen Fragen". The run summary
   offers "Weiterlernen" when the target is open, and "Für heute geschafft"
