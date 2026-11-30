@@ -112,12 +112,9 @@ describe('PlanEntryCard', () => {
     expect(await screen.findByText('Der Termin liegt in der Vergangenheit')).toBeInTheDocument();
   });
 
-  it.each([
-    ['no_material', 'Module zuordnen', '/modules'],
-    ['not_plannable', 'Semesterstart eintragen', '/subjects#semester']
-  ] as const)('points %s to the fix', (state, name, href) => {
-    show(planEntry({ state }));
-    expect(screen.getByRole('link', { name })).toHaveAttribute('href', href);
+  it('points not_plannable to the fix', () => {
+    show(planEntry({ state: 'not_plannable' }));
+    expect(screen.getByRole('link', { name: 'Semesterstart eintragen' })).toHaveAttribute('href', '/subjects#semester');
     expect(screen.queryByRole('button', { name: 'Angemeldet' })).not.toBeInTheDocument();
   });
 

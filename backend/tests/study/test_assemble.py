@@ -23,6 +23,7 @@ from studyrun.models.db import (
     Run,
     Semester,
 )
+from studyrun.planning import current_plan
 from studyrun.study.assemble import build_run
 from studyrun.study.scheduling import record_review
 
@@ -465,6 +466,18 @@ async def test_subjects_outside_the_plan_order_feed_the_daily_run(db_session):
         sequence.append(ids)
         await learn(db_session, ids)
     assert sequence == [[planned_item.id], [unplannable_item.id], [later_item.id], [loose_item.id]]
+
+
+async def test_estimated_subject_without_items_is_skipped(db_session):
+    db_session.add(Semester(label="3a", starts_on=date(2026, 4, 1)))
+    module, item = await module_with_item(db_session, 0)
+    empty = await make_subject(db_session, "Ohne Heft")
+    empty.sittings = ["2027-01-17"]
+    await make_subject(db_session, "Mit Heft", sitting=date(2027, 2, 10), modules=(module,))
+
+    current = await current_plan(db_session, Settings(), NOW)
+    assert current.plan.order[0] == empty.id
+    assert item_ids(await build_run(db_session, Settings(), NOW)) == [item.id]
 
 
 async def test_passed_and_unresolved_subjects_are_no_focus(db_session):

@@ -800,7 +800,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "no_feasible_sitting" | "two_in_month" | "before_not_before" | "no_material" | "missing_semester" | "planned_not_allowed" | "squeezes_other" | "needs_result";
+            kind: "no_feasible_sitting" | "after_course_end" | "two_in_month" | "before_not_before" | "estimated" | "missing_semester" | "planned_not_allowed" | "squeezes_other" | "needs_result";
             /** Message */
             message: string;
         };
@@ -828,6 +828,17 @@ export interface components {
              * @constant
              */
             done: true;
+        };
+        /** FitOut */
+        FitOut: {
+            /** Fits */
+            fits: boolean;
+            /** Course End */
+            course_end: string | null;
+            /** Missing */
+            missing: string[];
+            /** Needed Minutes Per Week */
+            needed_minutes_per_week: number | null;
         };
         /** FlagIn */
         FlagIn: {
@@ -1191,7 +1202,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "open" | "planned" | "registered" | "passed" | "needs_result" | "no_material" | "not_plannable" | "sittings_pending";
+            state: "open" | "planned" | "registered" | "passed" | "needs_result" | "not_plannable" | "sittings_pending";
             /** Sitting */
             sitting: string | null;
             /** Register By */
@@ -1202,6 +1213,12 @@ export interface components {
             study_from: string | null;
             /** Study Until */
             study_until: string | null;
+            /** Estimated */
+            estimated: boolean;
+            /** Effort Items */
+            effort_items: number;
+            /** Assumed Sitting */
+            assumed_sitting: boolean;
         };
         /** PlanOut */
         PlanOut: {
@@ -1213,6 +1230,7 @@ export interface components {
             order: number[];
             /** Pace Per Day */
             pace_per_day: number;
+            fit: components["schemas"]["FitOut"];
         };
         /** PreferencesIn */
         PreferencesIn: {
@@ -1220,6 +1238,8 @@ export interface components {
             study_minutes_per_week?: number | null;
             /** Study Days Per Week */
             study_days_per_week?: number | null;
+            /** Course End */
+            course_end?: string | null;
         };
         /** PreferencesOut */
         PreferencesOut: {
@@ -1231,6 +1251,10 @@ export interface components {
             new_per_study_day: number;
             /** Pace Per Day */
             pace_per_day: number;
+            /** Course End */
+            course_end: string | null;
+            /** Effective Course End */
+            effective_course_end: string | null;
         };
         /** ProgressOut */
         ProgressOut: {
@@ -1348,6 +1372,10 @@ export interface components {
             introduced_share: number;
             /** Unlocked */
             unlocked: boolean;
+            /** Expected Booklets */
+            expected_booklets: number | null;
+            /** Effective Expected Booklets */
+            effective_expected_booklets: number;
         };
         /** SubjectPatch */
         SubjectPatch: {
@@ -1355,6 +1383,8 @@ export interface components {
             not_before?: string | null;
             /** Pass Mark */
             pass_mark?: number | null;
+            /** Expected Booklets */
+            expected_booklets?: number | null;
         };
         /** SubjectProgressOut */
         SubjectProgressOut: {

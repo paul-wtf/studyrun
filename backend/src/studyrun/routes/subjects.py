@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from studyrun.models.db import AttemptStatus, ExamAttempt, Module, Semester, Subject
+from studyrun.planning.effort import estimate_basis
 from studyrun.routes.modules import Session
 from studyrun.routes.runs import AppSettings, Now
 from studyrun.study.mock import chapter_shares, is_unlocked
@@ -40,6 +41,8 @@ class SubjectOut(BaseModel):
     attempts: list[AttemptOut]
     introduced_share: float
     unlocked: bool
+    expected_booklets: int | None
+    effective_expected_booklets: int
 
 
 class SemesterOut(BaseModel):
@@ -80,6 +83,7 @@ class ImportOut(BaseModel):
 class SubjectPatch(BaseModel):
     not_before: date | None = None
     pass_mark: int | None = Field(default=None, ge=1, le=100)
+    expected_booklets: int | None = Field(default=None, ge=1, le=20)
 
 
 class AttemptCreate(BaseModel):
@@ -111,6 +115,7 @@ async def _subjects_out(session: AsyncSession, subjects: list[Subject]) -> list[
             AttemptOut(id=attempt.id, sitting=attempt.sitting, status=attempt.status)
         )
     shares = await chapter_shares(session, ids)
+    basis = await estimate_basis(session)
     return [
         SubjectOut(
             id=s.id,
@@ -125,6 +130,8 @@ async def _subjects_out(session: AsyncSession, subjects: list[Subject]) -> list[
             attempts=attempts[s.id],
             introduced_share=shares[s.id][0] / shares[s.id][1] if shares[s.id][1] else 0.0,
             unlocked=is_unlocked(*shares[s.id]),
+            expected_booklets=s.expected_booklets,
+            effective_expected_booklets=basis.expected(s.id, s.expected_booklets),
         )
         for s in subjects
     ]
@@ -217,6 +224,8 @@ async def patch_subject(subject_id: int, body: SubjectPatch, session: Session) -
         subject.not_before = body.not_before
     if body.pass_mark is not None:
         subject.pass_mark = body.pass_mark
+    if "expected_booklets" in body.model_fields_set:
+        subject.expected_booklets = body.expected_booklets
     await session.flush()
     return (await _subjects_out(session, [subject]))[0]
 

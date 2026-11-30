@@ -4,7 +4,14 @@ import userEvent from '@testing-library/user-event';
 import StudyTime from './StudyTime.svelte';
 import { mockApi } from '#lib/test/mockApi.ts';
 
-const PREFS = { study_minutes_per_week: 360, study_days_per_week: 4, new_per_study_day: 17, pace_per_day: 9.7 };
+const PREFS = {
+  study_minutes_per_week: 360,
+  study_days_per_week: 4,
+  new_per_study_day: 17,
+  pace_per_day: 9.7,
+  course_end: null,
+  effective_course_end: '2028-09-30'
+};
 
 describe('StudyTime', () => {
   it('shows the setting in hours and the derived pace', () => {

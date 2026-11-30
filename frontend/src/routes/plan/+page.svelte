@@ -17,7 +17,7 @@
 
   const day = today();
   const TAKEN = ['open', 'planned', 'registered'];
-  const LATER: PlanEntry['state'][] = ['needs_result', 'open', 'planned', 'registered', 'no_material', 'not_plannable', 'sittings_pending', 'passed'];
+  const LATER: PlanEntry['state'][] = ['needs_result', 'open', 'planned', 'registered', 'not_plannable', 'sittings_pending', 'passed'];
 
   const ordered = $derived.by(() => {
     if (!plan) return [];

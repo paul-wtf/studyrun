@@ -27,7 +27,7 @@ IMPORT = {
             "name": "Gamma",
             "duration_minutes": 180,
             "earliest_semester": "5a",
-            "sittings": ["2027-05-16"],
+            "sittings": ["2027-05-16", "2027-08-22"],
         },
         {"name": "Delta", "duration_minutes": 90, "earliest_semester": "6a", "sittings": []},
     ],
@@ -75,18 +75,30 @@ async def test_plan_proposes_registers_and_reports_conflicts(api, db_session):
         "feasible": True,
         "study_from": "2026-11-24",
         "study_until": "2026-11-27",
+        "estimated": False,
+        "effort_items": 20,
+        "assumed_sitting": False,
     }
     assert (entries["Beta"]["sitting"], entries["Beta"]["study_from"]) == (
         "2027-05-16",
         "2026-11-27",
     )
-    assert entries["Gamma"]["state"] == "no_material"
+    gamma = entries["Gamma"]
+    assert (gamma["state"], gamma["sitting"], gamma["feasible"]) == ("open", "2027-08-22", True)
+    assert (gamma["estimated"], gamma["effort_items"]) == (True, 200)
     assert entries["Delta"]["state"] == "not_plannable"
-    assert body["order"] == [alpha, beta]
+    assert body["order"] == [alpha, beta, entries["Gamma"]["subject_id"]]
     assert sorted((c["subject_name"], c["kind"]) for c in body["conflicts"]) == [
+        ("Delta", "estimated"),
         ("Delta", "missing_semester"),
-        ("Gamma", "no_material"),
+        ("Gamma", "estimated"),
     ]
+    assert body["fit"] == {
+        "fits": True,
+        "course_end": "2027-09-30",
+        "missing": [],
+        "needed_minutes_per_week": None,
+    }
 
     resp = await client.post(
         f"/api/subjects/{beta}/attempts", json={"sitting": "2027-02-14", "status": "registered"}
@@ -96,4 +108,59 @@ async def test_plan_proposes_registers_and_reports_conflicts(api, db_session):
     entries = {e["subject_name"]: e for e in body["entries"]}
     assert (entries["Beta"]["state"], entries["Beta"]["register_by"]) == ("registered", None)
     assert entries["Alpha"]["sitting"] == "2027-05-16"
-    assert body["order"] == [beta, alpha]
+    assert body["order"] == [beta, alpha, entries["Gamma"]["subject_id"]]
+
+
+async def test_plan_assumes_sittings_and_reports_the_needed_study_time(api):
+    client, app = api
+    app.dependency_overrides[get_now] = lambda: datetime(2026, 11, 24, 12, tzinfo=UTC)
+    body = {
+        "semesters": {"3a": "2026-04-01", "4a": "2026-10-01"},
+        "subjects": [
+            {
+                "name": "Epsilon",
+                "duration_minutes": 90,
+                "earliest_semester": "3a",
+                "sittings": ["2026-12-06", "2027-02-14"],
+            }
+        ],
+    }
+    assert (await client.post("/api/subjects/import", json=body)).status_code == 200
+    subject_id = (await client.get("/api/subjects")).json()[0]["id"]
+    resp = await client.patch(f"/api/subjects/{subject_id}", json={"expected_booklets": 10})
+    assert resp.status_code == 200
+    resp = await client.put("/api/preferences", json={"course_end": "2028-09-30"})
+    assert resp.status_code == 200
+
+    plan = (await client.get("/api/plan")).json()
+    entry = plan["entries"][0]
+    assert (entry["sitting"], entry["assumed_sitting"], entry["register_by"]) == (
+        "2027-12-05",
+        True,
+        "2027-11-14",
+    )
+    assert (entry["estimated"], entry["effort_items"], entry["feasible"]) == (True, 2000, True)
+    assert [(c["kind"], c["message"]) for c in plan["conflicts"]] == [
+        ("estimated", "Geschätzt: noch kein Heft – 2.000 Fragen angenommen.")
+    ]
+    assert plan["fit"]["fits"] is True
+
+    await client.put("/api/preferences", json={"course_end": "2027-06-30"})
+    plan = (await client.get("/api/plan")).json()
+    entry = plan["entries"][0]
+    assert (entry["sitting"], entry["assumed_sitting"], entry["feasible"]) == (
+        "2027-02-14",
+        False,
+        False,
+    )
+    assert [c["kind"] for c in plan["conflicts"]] == ["after_course_end", "estimated"]
+    assert plan["fit"] == {
+        "fits": False,
+        "course_end": "2027-06-30",
+        "missing": ["Epsilon"],
+        "needed_minutes_per_week": 900,
+    }
+
+    await client.put("/api/preferences", json={"course_end": None})
+    plan = (await client.get("/api/plan")).json()
+    assert plan["fit"]["course_end"] == "2027-03-31"

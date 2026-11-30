@@ -33,14 +33,21 @@ def avg_item_minutes() -> float:
     return sum(share * ITEM_MINUTES[kind] for kind, share in ITEM_MIX.items())
 
 
-def new_per_study_day(prefs: Preferences, settings: Settings) -> int:
-    budget_per_day = prefs.study_minutes_per_week / prefs.study_days_per_week
+def _new_per_day(minutes: int, days: int, settings: Settings) -> int:
     per_item = (1 + settings.review_factor) * avg_item_minutes()
-    return max(1, math.floor(budget_per_day / per_item))
+    return max(1, math.floor(minutes / days / per_item))
+
+
+def new_per_study_day(prefs: Preferences, settings: Settings) -> int:
+    return _new_per_day(prefs.study_minutes_per_week, prefs.study_days_per_week, settings)
+
+
+def pace_for_minutes(minutes: int, days: int, settings: Settings) -> float:
+    return _new_per_day(minutes, days, settings) * days / 7
 
 
 def pace_per_day(prefs: Preferences, settings: Settings) -> float:
-    return new_per_study_day(prefs, settings) * prefs.study_days_per_week / 7
+    return pace_for_minutes(prefs.study_minutes_per_week, prefs.study_days_per_week, settings)
 
 
 async def today_new_count(session: AsyncSession, settings: Settings, now: datetime) -> int:

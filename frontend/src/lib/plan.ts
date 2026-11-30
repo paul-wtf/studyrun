@@ -10,7 +10,6 @@ export const STATE_LABEL: Record<PlanState, string> = {
   registered: 'Angemeldet',
   passed: 'Bestanden',
   needs_result: 'Ergebnis fehlt',
-  no_material: 'Stoff fehlt',
   not_plannable: 'Nicht planbar',
   sittings_pending: 'Termine folgen'
 };

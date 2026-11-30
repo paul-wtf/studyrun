@@ -86,9 +86,7 @@
 
   {@render children?.()}
 
-  {#if entry.state === 'no_material'}
-    <p><a class="fix" href="/modules">Module zuordnen</a></p>
-  {:else if entry.state === 'not_plannable'}
+  {#if entry.state === 'not_plannable'}
     <p><a class="fix" href="/subjects#semester">Semesterstart eintragen</a></p>
   {:else if entry.state === 'sittings_pending'}
     <p class="muted">Sobald neue Termine importiert sind, wird das Fach eingeplant.</p>
@@ -144,7 +142,7 @@
   h2 a { color: var(--text); text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; }
   h2 a:hover { color: var(--accent-text); }
   .state-registered, .state-passed { background: var(--success-soft); }
-  .state-needs_result, .state-no_material, .state-not_plannable { background: var(--error-soft); }
+  .state-needs_result, .state-not_plannable { background: var(--error-soft); }
   .state-open { background: var(--accent-soft); }
   .deadline { font-weight: 600; color: var(--accent-text); }
   .warn { color: var(--error); }

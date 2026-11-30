@@ -11,6 +11,9 @@ const entry = (subject_id: number, extra: Partial<PlanEntry> = {}): PlanEntry =>
   feasible: true,
   study_from: null,
   study_until: null,
+  estimated: false,
+  effort_items: 100,
+  assumed_sitting: false,
   ...extra
 });
 
@@ -27,6 +30,8 @@ const subject = (extra: Partial<Subject> = {}): Subject => ({
   attempts: [],
   introduced_share: 0,
   unlocked: false,
+  expected_booklets: null,
+  effective_expected_booklets: 3,
   ...extra
 });
 
@@ -61,12 +66,18 @@ describe('nextExam', () => {
   });
 
   it('is undefined without coming sittings', () => {
-    expect(nextExam([entry(1, { state: 'no_material' })], TODAY)).toBeUndefined();
+    expect(nextExam([entry(1, { state: 'not_plannable' })], TODAY)).toBeUndefined();
   });
 });
 
 describe('focusSubject', () => {
-  const plan = (entries: PlanEntry[], order: number[]): Plan => ({ entries, order, conflicts: [], pace_per_day: 4 });
+  const plan = (entries: PlanEntry[], order: number[]): Plan => ({
+    entries,
+    order,
+    conflicts: [],
+    pace_per_day: 4,
+    fit: { fits: true, course_end: null, missing: [], needed_minutes_per_week: null }
+  });
 
   it('is the first subject in study order with material left to learn', () => {
     const p = plan(
