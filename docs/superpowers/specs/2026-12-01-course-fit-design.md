@@ -1,7 +1,7 @@
 # studyrun: plan the whole course
 
 Date: 2026-12-01
-Status: approved 2026-12-01
+Status: approved 2026-12-01, amended after review the same day
 
 ## Why
 
@@ -40,29 +40,51 @@ page should say that on its own.
 - **Estimated effort.** `effort = unlearned items + pending pages × 2 +
   missing booklets × items_per_booklet`, where `items_per_booklet` is the
   mean number of active items per booklet over booklets whose chapters are
-  all done (fallback 200). A subject with any estimated share is marked
-  `estimated` in the plan. Subjects without booklets are now planned like any
-  other (no more `no_material` state); the conflict note becomes a hint
-  "Geschätzt: noch kein Heft – x Fragen angenommen".
+  all done and that have at least one active item (fallback 200). A subject
+  with any estimated share is marked `estimated` in the plan. Subjects
+  without booklets are now planned like any other (no more `no_material`
+  state). The estimate shows on the subject's plan card ("geschätzt: x
+  Fragen", with a hint to set "Erwartete Hefte"), not as a conflict.
 - **Course end.** `preferences.course_end` (nullable date, editable on the
-  plan page as "Lehrgangsende"). Default: the last semester's start plus the
-  length of the semester before it, minus one day (2028-09-30 for L21).
-  Sittings after the course end are not proposed; a subject that doesn't fit
-  gets the conflict kind `after_course_end` ("Passt nicht bis zum
-  Lehrgangsende").
+  plan page as "Lehrgangsende", after today and at most ten years ahead,
+  German 422 otherwise). Default: the last semester's start plus the length
+  of the semester before it, minus one day. When both starts fall on the same
+  day of the month, the length is counted in months (2028-07-01 + 3 months −
+  1 day = 2028-09-30 for L21); otherwise in days. With fewer than two
+  semesters there is no default and no course-end check. Sittings after the
+  course end are not proposed; a subject that doesn't fit gets the conflict
+  kind `after_course_end` ("Passt nicht bis zum Lehrgangsende"). Registered
+  or planned attempts after the course end are kept and flagged.
 - **Assumed sittings.** For each subject, the published sittings from the
   last 12 months of the published plan are shifted by 52 weeks, repeatedly,
-  until the course end. They carry `assumed: true` in the plan entry and the
-  UI shows "voraussichtlich, noch nicht veröffentlicht". Registration
-  deadlines on assumed sittings are shown the same way.
-- **Fit summary.** `PlanOut.fit = {fits: bool, course_end, missing:
-  [subject names], needed_minutes_per_week: int | null}`. The needed time is
-  found by bisection over the pace (the planner is pure and cheap): the
-  smallest study time in 30-minute steps, up to 30 hours, at which no subject
-  is left after the course end; null if even that doesn't fit. Uses the
-  preferences' study days to turn minutes into pace.
+  until the course end. They carry `assumed_sitting: true` in the plan entry
+  and the UI shows "voraussichtlicher Termin, noch nicht veröffentlicht".
+  Their registration deadline reads "Anmeldung voraussichtlich bis …", they
+  get no "Angemeldet" button, and the home page leaves them out of its
+  upcoming deadlines. A course end close to `date.max` must not overflow.
+- **Fit summary.** `PlanOut.fit = {fits, course_end, missing: [subject
+  names], late_attempts: [subject names], study_minutes_per_week,
+  needed_minutes_per_week, needed_pace_per_day, uses_measured_pace}`.
+  `missing` holds open subjects without a feasible sitting up to the course
+  end; `late_attempts` holds registered or planned attempts after it. Those
+  need a new date, not more time, so they don't count for the search. The
+  search plans at the preferences' pace `formula(m)` for every 30-minute step
+  m from 60 to 3000 minutes (the range the preferences allow) and returns the
+  smallest m at which `missing` is empty, with its pace; null if none fits,
+  and null without a search when nothing is missing. The scan is linear: the
+  planner gives each subject its earliest feasible sitting, so a faster pace
+  can take a month another subject needs, and fitting is not monotone in
+  pace. Because the candidates are absolute paces, the result doesn't depend
+  on the current setting, and applying it gives the same suggestion again.
+  When the plan runs on the measured pace, the banner names the measured and
+  the needed pace. It offers "x Stunden pro Woche einstellen" only when the
+  needed time is above the current setting. When less time than the current
+  setting would fit without a measured pace, the banner says the order of
+  sittings is the problem. Without a course end the banner is neutral rather
+  than green.
 - **Daily run.** Subjects in the plan order without items are skipped (a
-  run never stalls on an estimated subject).
+  run never stalls on an estimated subject). Plan entries carry `has_items`,
+  and the plan page's study focus skips entries without items.
 
 ## Calls I made
 
@@ -72,6 +94,8 @@ page should say that on its own.
 - Assumed sittings repeat the last year's dates 52 weeks later. Cost if
   wrong: an assumed date moves when the real plan is imported; the plan
   re-plans.
+- The course end may lie at most ten years ahead. Cost if wrong: a longer
+  course needs the limit raised.
 - The fit check considers sittings up to the course end only; whether the
   DAA allows exams after the course end is open, and the course end is
   editable.

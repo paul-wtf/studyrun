@@ -20,7 +20,13 @@ from a JSON file with semester start dates (labels like `3a`, `3b`) and, per sub
 duration, the earliest and recommended semester and the sittings. The
 [design's import section](docs/superpowers/specs/2026-11-24-subjects-and-exam-plan-design.md#import)
 has the format. The plan proposes a sitting per subject from the material still to learn and
-the recent pace, with at most one exam a month and registration closing 21 days before. The
+the recent pace, with at most one exam a month and registration closing 21 days before.
+Subjects without all their booklets count with an estimate (expected booklets times the mean
+item count of a finished booklet), so the plan reserves time for them. Sittings are proposed
+only up to the course end, which defaults to one semester after the last semester start and can
+be changed on the plan page. Where the published exam plan stops, last year's sittings repeat
+52 weeks later as assumed dates. The plan page says whether every exam fits before the course
+end and, if not, how many hours a week would make it fit. The
 daily run brings in new items in the plan's order, and a subject's mock exam opens once 80 %
 of its chapters are introduced. The JSON of a real exam plan stays out of git like the
 booklets.
