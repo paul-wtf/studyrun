@@ -67,6 +67,7 @@ def _share(part: int, whole: int) -> float:
 
 @router.get("/progress")
 async def get_progress(session: Session, settings: AppSettings, now: Now) -> ProgressOut:
+    prefs = await get_preferences(session, settings)
     zone = ZoneInfo(settings.timezone)
     today = now.astimezone(zone).date()
     monday = today - timedelta(days=today.weekday())
@@ -118,12 +119,12 @@ async def get_progress(session: Session, settings: AppSettings, now: Now) -> Pro
     return ProgressOut(
         week=WeekOut(
             days=week_days,
-            goal=settings.weekly_goal_days,
+            goal=prefs.study_days_per_week,
             done_count=sum(d.done for d in week_days),
         ),
         today=TodayOut(
             new=await today_new_count(session, settings, now),
-            target=new_per_study_day(await get_preferences(session, settings), settings),
+            target=new_per_study_day(prefs, settings),
         ),
         subjects=[
             SubjectProgressOut(

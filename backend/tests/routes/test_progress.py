@@ -73,6 +73,13 @@ async def test_today_counts_new_items_against_the_target(api, db_session):
     assert (await client.get("/api/progress")).json()["today"]["target"] == 2
 
 
+async def test_week_goal_follows_the_study_days(api):
+    client, app = api
+    app.dependency_overrides[get_now] = lambda: berlin(11, 25, 12)
+    await client.put("/api/preferences", json={"study_days_per_week": 5})
+    assert (await client.get("/api/progress")).json()["week"]["goal"] == 5
+
+
 async def test_week_across_the_autumn_dst_change(api, db_session):
     client, app = api
     app.dependency_overrides[get_now] = lambda: berlin(10, 26, 12)
