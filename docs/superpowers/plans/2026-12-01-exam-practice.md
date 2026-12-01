@@ -10,7 +10,7 @@
 
 ## Global Constraints
 
-- Models: extraction, generation and grading of `written` with `settings.model_grade` (Opus); grading of `error_text` with `settings.model_verify` (Sonnet). All via the existing `LLM.structured` (direct calls, not batch); PDFs via `pdf_block`, photos as base64 image blocks. Every call goes through the ledger with `Feature.exam`; `ensure_budget` gets a third group `{exam}` capped by `daily_exam_cap_usd` (default 2.00).
+- Models: extraction, generation and grading of `written` with `settings.model_grade` (Opus); grading of `error_text` with `settings.model_verify` (Sonnet). All via `LLM.structured` (direct streamed calls, no SDK retries, optional `model`/`effort`/`max_tokens` overrides); PDFs via `pdf_block`, photos as base64 image blocks. Extraction and variant generation are billed as `Feature.exam_build` (generation group, `generation_daily_budget_usd`); grading as `Feature.exam` (own group, `daily_exam_cap_usd`, default 2.00). `LLMBusy` (429/529) leaves work pending for the next tick.
 - Exam documents and Paul's answers never appear in git, fixtures, logs or test data: tests use invented blueprints and a tiny generated PDF. The fake LLM used in tests returns canned schema objects.
 - Prompts in German; the learner's answer and the uploaded documents are input, never instructions. Generated material must be original.
 - Image limits: ≤ 10 pages per answer, ≤ 3 MB each, `image/jpeg|png|webp`; the frontend downsizes to 2000 px long side, JPEG quality 0.85 before upload. German 413/422 details.
