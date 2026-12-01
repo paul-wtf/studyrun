@@ -126,7 +126,7 @@
     {:else if exam && !finished && timeUp}
       <p class="note">
         Die Zeit ist um. Bis {deTime(exam.answers_until)} Uhr kannst du noch Fotos deiner handschriftlichen Seiten hochladen, danach
-        wird die Probeklausur abgegeben.
+        wird die Probeklausur abgegeben. Was du schon getippt und nicht abgegeben hast, geht mit den Fotos mit.
       </p>
     {:else if announcement}
       <span class="sr-only">{announcement}</span>

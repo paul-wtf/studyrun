@@ -26,7 +26,7 @@
     if (byLine) return { lines: $state.snapshot(lines) };
     if (!pages.length) return { text };
     const form = new FormData();
-    if (!photosOnly) form.append('text', text);
+    if (!photosOnly || text.trim() !== '') form.append('text', text);
     pages.forEach((p, i) => form.append('images', p.blob, `seite-${i + 1}.jpg`));
     return form;
   }
@@ -68,6 +68,8 @@
         Antwort
         <textarea bind:value={text} disabled={busy} rows="12" placeholder="Tippe deine Antwort oder fotografiere deine handschriftlichen Seiten."></textarea>
       </label>
+    {:else if text.trim()}
+      <p class="muted">Dein getippter Entwurf wird mit den Fotos abgegeben.</p>
     {/if}
     <PhotoPages bind:pages bind:preparing disabled={busy} />
   {/if}

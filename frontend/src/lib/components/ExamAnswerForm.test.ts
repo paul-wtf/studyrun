@@ -130,6 +130,24 @@ describe('ExamAnswerForm', () => {
     expect(form.has('text')).toBe(false);
   });
 
+  it('sends the typed draft along with the photos once typing is over', async () => {
+    const onsubmitted = vi.fn();
+    const { fetchMock } = mockApi({ 'POST /api/exam-tasks/7/answers': () => json(202, { id: 54, status: 'submitted' }) });
+    const { rerender } = render(ExamAnswerForm, { task: writtenTask(), onsubmitted });
+    await userEvent.type(screen.getByRole('textbox', { name: 'Antwort' }), 'Erster Absatz.');
+    await rerender({ task: writtenTask(), onsubmitted, photosOnly: true });
+    expect(screen.queryByRole('textbox', { name: 'Antwort' })).not.toBeInTheDocument();
+    expect(screen.getByText('Dein getippter Entwurf wird mit den Fotos abgegeben.')).toBeInTheDocument();
+    const send = screen.getByRole('button', { name: 'Fotos abgeben' });
+    expect(send).toBeDisabled();
+    await userEvent.upload(screen.getByLabelText('Fotos hinzufügen'), [photo('a.jpg')]);
+    await vi.waitFor(() => expect(send).toBeEnabled());
+    await userEvent.click(send);
+    const form = await sentForm(fetchMock);
+    expect(form.get('text')).toBe('Erster Absatz.');
+    expect(form.getAll('images')).toHaveLength(1);
+  });
+
   it('gives each form its own line ids', () => {
     const { container } = render(ExamAnswerForm, { task: errorTask(), onsubmitted: vi.fn() });
     render(ExamAnswerForm, { task: errorTask({ id: 9 }), onsubmitted: vi.fn() });

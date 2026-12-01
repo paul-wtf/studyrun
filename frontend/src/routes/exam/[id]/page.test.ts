@@ -105,10 +105,11 @@ describe('practice exam page', () => {
     mockApi({ 'GET /api/practice-exams/30': practiceExam() });
     render(Page);
     const second = await task(2, 'Bericht oder Stellungnahme');
-    expect(within(second).getByRole('textbox', { name: 'Antwort' })).toBeInTheDocument();
+    await userEvent.type(within(second).getByRole('textbox', { name: 'Antwort' }), 'Entwurf');
     await vi.advanceTimersByTimeAsync(3_000);
-    expect(await screen.findByText(/Die Zeit ist um/)).toBeInTheDocument();
+    expect(await screen.findByText(/Die Zeit ist um.*Was du schon getippt und nicht abgegeben hast, geht mit den Fotos mit\./)).toBeInTheDocument();
     expect(within(second).queryByRole('textbox', { name: 'Antwort' })).not.toBeInTheDocument();
+    expect(within(second).getByText('Dein getippter Entwurf wird mit den Fotos abgegeben.')).toBeInTheDocument();
   });
 
   it('hands the exam in on its own once the grace time is over', async () => {
