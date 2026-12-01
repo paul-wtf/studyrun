@@ -16,7 +16,7 @@ from studyrun.routes.modules import Session
 
 router = APIRouter()
 
-_GENERATION = (Feature.generate, Feature.verify)
+_GENERATION = (Feature.generate, Feature.verify, Feature.exam_build)
 _INTERACTIVE = (Feature.grade, Feature.tutor)
 _EXAM = (Feature.exam,)
 

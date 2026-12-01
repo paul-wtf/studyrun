@@ -92,9 +92,12 @@ writes the exams by hand.
   ready blueprint, the task to practise next: never tried first, then the
   lowest share of points over the last three graded answers, weighted by the
   task's points. Home shows it as "Prüfungstraining".
-- **Budget.** A new feature `exam` with its own daily cap
-  `daily_exam_cap_usd` (default 2.00 USD) so exam practice doesn't starve
-  question grading; costs show on the costs page.
+- **Budget.** Two new features. `exam_build` (blueprint extraction and
+  variant generation) counts toward the generation budget
+  (`generation_daily_budget_usd`, 10 USD), like chapter generation.
+  `exam` (grading answers) has its own daily cap `daily_exam_cap_usd`
+  (default 2.00 USD), so exam practice doesn't starve question grading.
+  Costs show on the costs page.
 - **UI.** Subject page: a "Musterklausur" card to upload both PDFs, the
   extraction status and the extracted tasks with points, buttons "Aufgabe
   üben" per task and "Probeklausur starten". A task page with the material,

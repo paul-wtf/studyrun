@@ -37,6 +37,8 @@ def upgrade() -> None:
         sa.Column("guide_pdf", sa.LargeBinary(), nullable=True),
         sa.Column("status", _enum("blueprintstatus", "pending", "ready", "failed"), nullable=False),
         sa.Column("error", sa.Text(), nullable=True),
+        sa.Column("waiting_reason", sa.Text(), nullable=True),
+        sa.Column("waiting_since", sa.DateTime(timezone=True), nullable=True),
         sa.Column("duration_minutes", sa.Integer(), nullable=True),
         sa.Column("total_points", sa.Numeric(6, 1), nullable=True),
         sa.Column("estimated_criteria", sa.Boolean(), server_default="false", nullable=False),
@@ -64,6 +66,10 @@ def upgrade() -> None:
         sa.Column("task_key", sa.String(length=64), nullable=False),
         sa.Column("alternative", sa.String(length=64), nullable=False),
         sa.Column("source", _enum("examtasksource", "sample", "generated"), nullable=False),
+        sa.Column(
+            "status", _enum("examtaskstatus", "ready", "generating", "failed"), nullable=False
+        ),
+        sa.Column("error", sa.Text(), nullable=True),
         sa.Column("payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("handed_out_at", sa.DateTime(timezone=True), nullable=True),
         _created_at(),
@@ -140,6 +146,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("UPDATE api_calls SET feature = 'grade' WHERE feature = 'exam'")
+    op.execute("UPDATE api_calls SET feature = 'generate' WHERE feature = 'exam_build'")
     op.drop_table("exam_answer_images")
     op.drop_index("ix_exam_answers_practice_exam_id", table_name="exam_answers")
     op.drop_index("ix_exam_answers_task_id", table_name="exam_answers")

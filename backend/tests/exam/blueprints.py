@@ -24,6 +24,7 @@ def error_task(**overrides: Any) -> BlueprintTask:
     alternative = Alternative(
         key="a1",
         title="Fehlertext",
+        instructions="Jede Zeile enthält höchstens zwei Fehler.",
         material="Der Igel lauft über die Wiese\nEr sucht nach Käfern, und Würmern.",
         expected="Der Igel läuft über die Wiese.\nEr sucht nach Käfern und Würmern.",
         criteria=criteria(4),
@@ -53,6 +54,7 @@ def written_task(**overrides: Any) -> BlueprintTask:
         Alternative(
             key=key,
             title=title,
+            instructions=f"Schreiben Sie einen {title}.",
             material=f"Erfundenes Material für {title}.",
             expected=f"Erwartete Lösung für {title}.",
             criteria=criteria(10, 4.5, 1.5),
@@ -66,7 +68,7 @@ def written_task(**overrides: Any) -> BlueprintTask:
         "title": "Bericht oder Vorgangsbeschreibung",
         "points": 16,
         "kind": "written",
-        "instructions": "Schreiben Sie einen Text nach dem Material.",
+        "instructions": "Lesen Sie das Material.",
         "alternatives": alternatives,
     }
     return BlueprintTask(**{**fields, **overrides})

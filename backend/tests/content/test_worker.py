@@ -3,17 +3,14 @@ from datetime import datetime
 
 import pytest
 from builders import content, mc, seed_booklet, seed_chapter, seed_module, verdicts
-from exam.blueprints import blueprint, make_blueprint
-from fakes import FakeBatchLLM, FakeLLM
+from fakes import FakeBatchLLM
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from study.helpers import make_subject
 
-from studyrun.ai.llm import LLMUnavailable
 from studyrun.config import Settings
 from studyrun.content import worker
 from studyrun.content.worker import run_worker, tick
-from studyrun.models.db import BlueprintStatus, Chapter, ChapterStatus, ExamBlueprint
+from studyrun.models.db import Chapter, ChapterStatus
 
 NOW = datetime.fromisoformat("2026-11-23T12:00:00+01:00")
 
@@ -151,36 +148,6 @@ async def test_one_broken_chapter_does_not_stop_the_tick(db_session, factory, mo
     assert sum("chapter" in r.getMessage() for r in caplog.records if r.exc_info) == 2
 
 
-async def test_tick_extracts_pending_blueprints(db_session, factory, monkeypatch, caplog):
-    subjects = [await make_subject(db_session, name) for name in ("Deutsch", "Recht", "Kunst")]
-    rows = [await make_blueprint(db_session, subject) for subject in subjects]
-    broken = rows[0].id
-    real = worker.extract_blueprint
-
-    async def flaky(session, llm, blueprint_id, now):
-        if blueprint_id == broken:
-            raise RuntimeError("Datenbank weg")
-        await real(session, llm, blueprint_id, now)
-
-    monkeypatch.setattr(worker, "extract_blueprint", flaky)
-    llm = FakeBatchLLM()
-    direct = FakeLLM([blueprint(), LLMUnavailable("Claude hat die Anfrage abgelehnt.")])
-    llm.structured = direct.structured
-
-    await tick(factory, llm, Settings(), NOW)
-
-    statuses = [
-        await db_session.scalar(
-            select(ExamBlueprint.status)
-            .where(ExamBlueprint.id == row.id)
-            .execution_options(populate_existing=True)
-        )
-        for row in rows
-    ]
-    assert statuses == [BlueprintStatus.pending, BlueprintStatus.ready, BlueprintStatus.failed]
-    assert sum("blueprint" in r.getMessage() for r in caplog.records if r.exc_info) == 1
-
-
 async def test_restart_resumes_from_batch_id(db_session, factory):
     module = await seed_module(db_session)
     booklet = await seed_booklet(db_session, module)
@@ -250,8 +217,17 @@ async def _run_lifespan(monkeypatch, enabled: bool) -> list[str]:
         await stop.wait()
         events.append("stopped")
 
+    async def fake_exam_workers(factory, llm, stop, *args, **kwargs):
+        events.append("exam started")
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            events.append("exam cancelled")
+            raise
+
     monkeypatch.setenv("STUDYRUN_WORKER_ENABLED", "true" if enabled else "false")
     monkeypatch.setattr(main, "run_worker", fake_worker)
+    monkeypatch.setattr(main, "run_exam_workers", fake_exam_workers)
     monkeypatch.setattr(main, "AnthropicLLM", lambda settings: object())
     get_settings.cache_clear()
     try:
@@ -265,7 +241,9 @@ async def _run_lifespan(monkeypatch, enabled: bool) -> list[str]:
 
 
 async def test_lifespan_runs_the_worker(monkeypatch):
-    assert await _run_lifespan(monkeypatch, True) == ["started", "serving", "stopped"]
+    events = await _run_lifespan(monkeypatch, True)
+    assert events[2:] == ["serving", "stopped", "exam cancelled"]
+    assert sorted(events[:2]) == ["exam started", "started"]
 
 
 async def test_lifespan_skips_the_worker_when_disabled(monkeypatch):

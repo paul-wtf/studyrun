@@ -65,3 +65,13 @@ async def test_exam_spending_leaves_grading_alone(db_session):
     await record_call(db_session, Feature.exam, "claude-opus-5-5", big, NOW)
     await ensure_budget(db_session, Feature.grade, Settings(), NOW)
     await ensure_budget(db_session, Feature.generate, Settings(), NOW)
+    await ensure_budget(db_session, Feature.exam_build, Settings(), NOW)
+
+
+async def test_building_exam_tasks_shares_the_generation_budget(db_session):
+    big = Usage(2_500_000, 0, 0, 0)
+    await record_call(db_session, Feature.generate, "claude-opus-5-5", big, NOW)
+    with pytest.raises(BudgetExceeded) as exc:
+        await ensure_budget(db_session, Feature.exam_build, Settings(), NOW)
+    assert (exc.value.feature, exc.value.cap) == (Feature.exam_build, 10)
+    await ensure_budget(db_session, Feature.exam, Settings(), NOW)

@@ -695,6 +695,8 @@ export interface components {
             status: components["schemas"]["BlueprintStatus"];
             /** Error */
             error: string | null;
+            /** Waiting Reason */
+            waiting_reason: string | null;
             /** Duration Minutes */
             duration_minutes: number | null;
             /** Total Points */

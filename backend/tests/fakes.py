@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -18,6 +18,7 @@ class Call:
     now: datetime
     custom_id: str | None = None
     batch_id: str | None = None
+    overrides: dict[str, Any] = field(default_factory=dict)
 
 
 class FakeLLM:
@@ -34,8 +35,21 @@ class FakeLLM:
         content: list[dict[str, Any]],
         schema: type[Any],
         now: datetime,
+        model: str | None = None,
+        effort: str | None = None,
+        max_tokens: int | None = None,
     ) -> Any:
-        self.calls.append(Call(feature, system, content, schema, now))
+        overrides = {"model": model, "effort": effort, "max_tokens": max_tokens}
+        self.calls.append(
+            Call(
+                feature,
+                system,
+                content,
+                schema,
+                now,
+                overrides={k: v for k, v in overrides.items() if v is not None},
+            )
+        )
         response = self.responses.pop(0)
         if isinstance(response, Exception):
             raise response

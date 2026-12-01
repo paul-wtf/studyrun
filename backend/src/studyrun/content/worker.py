@@ -10,10 +10,9 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from studyrun.ai.clock import local_day_bounds
-from studyrun.ai.llm import LLM, BatchLLM, WorkerLLM
+from studyrun.ai.llm import BatchLLM
 from studyrun.config import Settings
 from studyrun.content.pipeline import advance_chapter
-from studyrun.exam.extract import extract_blueprint, pending_blueprints
 from studyrun.models.db import Booklet, Chapter, ChapterStatus, Module
 
 log = logging.getLogger(__name__)
@@ -37,16 +36,7 @@ async def _advance(factory: Factory, llm: BatchLLM, chapter_id: int, now: dateti
         return False
 
 
-async def _extract(factory: Factory, llm: LLM, blueprint_id: int, now: datetime) -> None:
-    try:
-        async with factory() as session:
-            await extract_blueprint(session, llm, blueprint_id, now)
-            await session.commit()
-    except Exception:
-        log.exception("could not extract blueprint %s", blueprint_id)
-
-
-async def tick(factory: Factory, llm: WorkerLLM, settings: Settings, now: datetime) -> None:
+async def tick(factory: Factory, llm: BatchLLM, settings: Settings, now: datetime) -> None:
     day_start, _ = local_day_bounds(now, settings.timezone)
     async with factory() as session:
         in_progress = (
@@ -82,11 +72,6 @@ async def tick(factory: Factory, llm: WorkerLLM, settings: Settings, now: dateti
         if await _advance(factory, llm, chapter_id, now):
             in_flight += 1
 
-    async with factory() as session:
-        blueprints = await pending_blueprints(session)
-    for blueprint_id in blueprints:
-        await _extract(factory, llm, blueprint_id, now)
-
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
@@ -94,7 +79,7 @@ def _utcnow() -> datetime:
 
 async def run_worker(
     factory: Factory,
-    llm: WorkerLLM,
+    llm: BatchLLM,
     stop: asyncio.Event,
     poll_seconds: float = 60,
     *,

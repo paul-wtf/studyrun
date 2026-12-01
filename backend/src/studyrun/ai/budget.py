@@ -8,7 +8,7 @@ from studyrun.ai.ledger import spent
 from studyrun.config import Settings
 from studyrun.models.db import Feature
 
-_GENERATION = {Feature.generate, Feature.verify}
+_GENERATION = {Feature.generate, Feature.verify, Feature.exam_build}
 _INTERACTIVE = {Feature.grade, Feature.tutor}
 _EXAM = {Feature.exam}
 

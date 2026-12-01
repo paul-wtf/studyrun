@@ -72,6 +72,7 @@ class Feature(enum.StrEnum):
     grade = "grade"
     tutor = "tutor"
     exam = "exam"
+    exam_build = "exam_build"
 
 
 class BlueprintStatus(enum.StrEnum):
@@ -83,6 +84,12 @@ class BlueprintStatus(enum.StrEnum):
 class ExamTaskSource(enum.StrEnum):
     sample = "sample"
     generated = "generated"
+
+
+class ExamTaskStatus(enum.StrEnum):
+    ready = "ready"
+    generating = "generating"
+    failed = "failed"
 
 
 class ExamAnswerStatus(enum.StrEnum):
@@ -341,6 +348,8 @@ class ExamBlueprint(Base):
         _enum(BlueprintStatus), nullable=False, default=BlueprintStatus.pending
     )
     error: Mapped[str | None] = mapped_column(Text)
+    waiting_reason: Mapped[str | None] = mapped_column(Text)
+    waiting_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     duration_minutes: Mapped[int | None] = mapped_column(Integer)
     total_points: Mapped[Decimal | None] = mapped_column(Numeric(6, 1))
     estimated_criteria: Mapped[bool] = mapped_column(
@@ -368,6 +377,10 @@ class ExamTask(Base):
     task_key: Mapped[str] = mapped_column(String(64), nullable=False)
     alternative: Mapped[str] = mapped_column(String(64), nullable=False)
     source: Mapped[ExamTaskSource] = mapped_column(_enum(ExamTaskSource), nullable=False)
+    status: Mapped[ExamTaskStatus] = mapped_column(
+        _enum(ExamTaskStatus), nullable=False, default=ExamTaskStatus.ready
+    )
+    error: Mapped[str | None] = mapped_column(Text)
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     handed_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(

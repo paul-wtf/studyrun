@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
@@ -9,6 +10,7 @@ from studyrun.ai.llm import AnthropicLLM
 from studyrun.content.worker import run_worker
 from studyrun.db import make_engine, make_session_factory
 from studyrun.deps import get_settings
+from studyrun.exam.worker import run_exam_workers
 from studyrun.routes import (
     booklets,
     costs,
@@ -33,13 +35,20 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         stop = asyncio.Event()
-        worker = None
+        worker = exam_workers = None
         if settings.worker_enabled:
-            worker = asyncio.create_task(
-                run_worker(session_factory, AnthropicLLM(settings), stop, settings=settings)
+            llm = AnthropicLLM(settings)
+            worker = asyncio.create_task(run_worker(session_factory, llm, stop, settings=settings))
+            exam_workers = asyncio.create_task(
+                run_exam_workers(session_factory, llm, stop, settings=settings)
             )
         yield
         stop.set()
+        if exam_workers is not None:
+            # A model call can stream for minutes; the pod's grace period is 30 s.
+            exam_workers.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await exam_workers
         if worker is not None:
             await worker
         await engine.dispose()

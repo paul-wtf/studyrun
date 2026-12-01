@@ -31,11 +31,16 @@ class TextError(BaseModel):
 class Alternative(BaseModel):
     key: str
     title: str
+    instructions: str
     material: str
     expected: str
     criteria: list[Criterion]
     lines: list[TextLine]
     errors: list[TextError]
+
+    @property
+    def has_material(self) -> bool:
+        return bool(self.material.strip())
 
 
 class BlueprintTask(BaseModel):
@@ -68,23 +73,49 @@ def _same(a: float, b: float) -> bool:
     return abs(a - b) < POINTS_TOLERANCE
 
 
-def _check_error_text(task: BlueprintTask, alternative: Alternative) -> None:
-    name = f"„{task.title}“"
+def _check_error_text(name: str, alternative: Alternative) -> None:
     if not alternative.lines or not alternative.errors:
         raise BlueprintInvalid(f"Der Fehlertext in Aufgabe {name} hat keine Zeilen oder Fehler.")
-    per_line = Counter(error.line for error in alternative.errors)
-    if any(not 1 <= line <= len(alternative.lines) for line in per_line):
+    lines = alternative.lines
+    if any(not 1 <= error.line <= len(lines) for error in alternative.errors):
         raise BlueprintInvalid(f"Ein Fehler in Aufgabe {name} verweist auf eine fehlende Zeile.")
-    for number, line in enumerate(alternative.lines, start=1):
+    per_line = Counter(error.line for error in alternative.errors)
+    for number, line in enumerate(lines, start=1):
         if line.errors != per_line[number]:
             raise BlueprintInvalid(
                 f"In Aufgabe {name} passt die Fehlerzahl von Zeile {number} nicht zur Fehlerliste."
             )
+    for error in alternative.errors:
+        if error.wrong not in lines[error.line - 1].text:
+            raise BlueprintInvalid(
+                f"In Aufgabe {name} steht „{error.wrong}“ nicht in Zeile {error.line}."
+            )
+
+
+def _check_task(task: BlueprintTask) -> None:
+    name = f"„{task.title}“"
+    if task.points <= 0:
+        raise BlueprintInvalid(f"Aufgabe {name} hat keine Punkte.")
+    if not task.alternatives:
+        raise BlueprintInvalid(f"Aufgabe {name} hat keine Aufgabenstellung.")
+    if len({alt.key for alt in task.alternatives}) != len(task.alternatives):
+        raise BlueprintInvalid(f"Zwei Varianten von Aufgabe {name} haben denselben Schlüssel.")
+    if not any(alt.has_material for alt in task.alternatives):
+        raise BlueprintInvalid(f"Zu Aufgabe {name} fehlt das Material.")
+    for alternative in task.alternatives:
+        if not alternative.criteria or any(c.points <= 0 for c in alternative.criteria):
+            raise BlueprintInvalid(f"Aufgabe {name} hat Kriterien ohne Punkte.")
+        criteria_sum = sum(c.points for c in alternative.criteria)
+        if not _same(criteria_sum, task.points):
+            raise BlueprintInvalid(
+                f"Die Kriterien von Aufgabe {name} ergeben {_points(criteria_sum)} statt "
+                f"{_points(task.points)} Punkte."
+            )
+        if task.kind == "error_text" and alternative.has_material:
+            _check_error_text(name, alternative)
 
 
 def check_blueprint(blueprint: Blueprint) -> Blueprint:
-    """Raises BlueprintInvalid for what structured outputs cannot enforce; clears line data
-    from written tasks."""
     if blueprint.duration_minutes <= 0:
         raise BlueprintInvalid("Die Musterklausur nennt keine Bearbeitungszeit.")
     if not blueprint.tasks:
@@ -98,25 +129,5 @@ def check_blueprint(blueprint: Blueprint) -> Blueprint:
             f"{_points(blueprint.total_points)} Punkte."
         )
     for task in blueprint.tasks:
-        name = f"„{task.title}“"
-        if task.points <= 0:
-            raise BlueprintInvalid(f"Aufgabe {name} hat keine Punkte.")
-        if not task.alternatives:
-            raise BlueprintInvalid(f"Aufgabe {name} hat keine Aufgabenstellung.")
-        if len({alt.key for alt in task.alternatives}) != len(task.alternatives):
-            raise BlueprintInvalid(f"Zwei Varianten von Aufgabe {name} haben denselben Schlüssel.")
-        for alternative in task.alternatives:
-            if not alternative.criteria or any(c.points <= 0 for c in alternative.criteria):
-                raise BlueprintInvalid(f"Aufgabe {name} hat Kriterien ohne Punkte.")
-            criteria_sum = sum(c.points for c in alternative.criteria)
-            if not _same(criteria_sum, task.points):
-                raise BlueprintInvalid(
-                    f"Die Kriterien von Aufgabe {name} ergeben {_points(criteria_sum)} statt "
-                    f"{_points(task.points)} Punkte."
-                )
-            if task.kind == "error_text":
-                _check_error_text(task, alternative)
-            else:
-                alternative.lines = []
-                alternative.errors = []
+        _check_task(task)
     return blueprint

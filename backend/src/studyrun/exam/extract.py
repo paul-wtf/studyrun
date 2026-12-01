@@ -5,11 +5,11 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from studyrun.ai.budget import BudgetExceeded
-from studyrun.ai.llm import LLM, LLMUnavailable, pdf_block
+from studyrun.ai.llm import LLM, LLMBusy, LLMUnavailable, pdf_block
 from studyrun.exam import prompts
 from studyrun.exam.schemas import (
     Alternative,
@@ -18,11 +18,20 @@ from studyrun.exam.schemas import (
     BlueprintTask,
     check_blueprint,
 )
-from studyrun.models.db import BlueprintStatus, ExamBlueprint, ExamTask, ExamTaskSource, Feature
+from studyrun.models.db import (
+    BlueprintStatus,
+    ExamBlueprint,
+    ExamTask,
+    ExamTaskSource,
+    ExamTaskStatus,
+    Feature,
+)
 
 log = logging.getLogger(__name__)
 
 UNEXPECTED_ERROR = "Unerwarteter Fehler bei der Auswertung der Musterklausur."
+WAITING_FOR_BUDGET = "Das Tagesbudget für die Erzeugung ist erreicht, es geht morgen weiter."
+WAITING_FOR_API = "Claude ist gerade ausgelastet, die Auswertung wird gleich wiederholt."
 
 _CURRENT_PENDING = (
     ExamBlueprint.status == BlueprintStatus.pending,
@@ -30,9 +39,14 @@ _CURRENT_PENDING = (
 )
 
 
-async def pending_blueprints(session: AsyncSession) -> list[int]:
+async def pending_blueprints(session: AsyncSession, day_start: datetime) -> list[int]:
     ids = await session.scalars(
-        select(ExamBlueprint.id).where(*_CURRENT_PENDING).order_by(ExamBlueprint.id)
+        select(ExamBlueprint.id)
+        .where(
+            *_CURRENT_PENDING,
+            or_(ExamBlueprint.waiting_since.is_(None), ExamBlueprint.waiting_since < day_start),
+        )
+        .order_by(ExamBlueprint.id)
     )
     return list(ids)
 
@@ -48,13 +62,10 @@ def _task_json(task: BlueprintTask) -> dict[str, Any]:
 
 
 def _sample_payload(task: BlueprintTask, alternative: Alternative) -> dict[str, Any]:
-    fields = {"material", "expected", "criteria"}
+    fields = {"instructions", "material", "expected", "criteria"}
     if task.kind == "error_text":
         fields |= {"lines", "errors"}
-    return {
-        "instructions": task.instructions,
-        **alternative.model_dump(mode="json", include=fields),
-    }
+    return {"intro": task.instructions, **alternative.model_dump(mode="json", include=fields)}
 
 
 async def _current_pending(session: AsyncSession, blueprint_id: int) -> ExamBlueprint | None:
@@ -71,6 +82,18 @@ async def _fail(session: AsyncSession, blueprint_id: int, message: str) -> None:
     if row is not None:
         row.status = BlueprintStatus.failed
         row.error = message
+        row.waiting_reason = None
+        row.waiting_since = None
+        await session.flush()
+
+
+async def _wait(
+    session: AsyncSession, blueprint_id: int, reason: str, since: datetime | None
+) -> None:
+    row = await _current_pending(session, blueprint_id)
+    if row is not None:
+        row.waiting_reason = reason
+        row.waiting_since = since
         await session.flush()
 
 
@@ -79,27 +102,32 @@ async def _store(
 ) -> None:
     row.status = BlueprintStatus.ready
     row.error = None
+    row.waiting_reason = None
+    row.waiting_since = None
     row.duration_minutes = blueprint.duration_minutes
     row.total_points = Decimal(str(round(blueprint.total_points, 1)))
     row.estimated_criteria = estimated
     row.tasks = [_task_json(task) for task in blueprint.tasks]
     for task in blueprint.tasks:
         for alternative in task.alternatives:
+            if not alternative.has_material:
+                continue
             session.add(
                 ExamTask(
                     blueprint_id=row.id,
                     task_key=task.key,
                     alternative=alternative.key,
                     source=ExamTaskSource.sample,
+                    status=ExamTaskStatus.ready,
                     payload=_sample_payload(task, alternative),
                 )
             )
     await session.flush()
 
 
-async def extract_blueprint(
+async def _request(
     session: AsyncSession, llm: LLM, blueprint_id: int, now: datetime
-) -> None:
+) -> tuple[Blueprint, bool] | None:
     documents = (
         await session.execute(
             select(ExamBlueprint.exam_pdf, ExamBlueprint.guide_pdf).where(
@@ -108,7 +136,7 @@ async def extract_blueprint(
         )
     ).one_or_none()
     if documents is None:
-        return
+        return None
     exam_pdf, guide_pdf = documents
     content = [_document(exam_pdf, "Musterklausur")]
     if guide_pdf is not None:
@@ -116,33 +144,52 @@ async def extract_blueprint(
     content.append(
         {"type": "text", "text": prompts.extraction_request(has_guide=guide_pdf is not None)}
     )
+    extracted = await llm.structured(
+        session=session,
+        feature=Feature.exam_build,
+        system=prompts.EXTRACTION_SYSTEM,
+        content=content,
+        schema=Blueprint,
+        now=now,
+    )
+    return extracted, guide_pdf is None
+
+
+async def extract_blueprint(
+    session: AsyncSession, llm: LLM, blueprint_id: int, now: datetime
+) -> None:
     try:
-        extracted = check_blueprint(
-            await llm.structured(
-                session=session,
-                feature=Feature.exam,
-                system=prompts.EXTRACTION_SYSTEM,
-                content=content,
-                schema=Blueprint,
-                now=now,
-            )
-        )
+        requested = await _request(session, llm, blueprint_id, now)
     except BudgetExceeded:
+        await _wait(session, blueprint_id, WAITING_FOR_BUDGET, now)
+        return
+    except LLMBusy:
+        await _wait(session, blueprint_id, WAITING_FOR_API, None)
         return
     except LLMUnavailable as error:
         await _fail(session, blueprint_id, error.reason)
-        return
-    except BlueprintInvalid as error:
-        await _fail(session, blueprint_id, error.message_de)
         return
     except Exception:
         log.exception("could not extract blueprint %s", blueprint_id)
         await _fail(session, blueprint_id, UNEXPECTED_ERROR)
         return
-
-    row = await _current_pending(session, blueprint_id)
-    if row is None:
+    if requested is None:
         return
-    await _store(
-        session, row, extracted, estimated=guide_pdf is None or extracted.estimated_criteria
-    )
+    extracted, without_guide = requested
+
+    try:
+        check_blueprint(extracted)
+        async with session.begin_nested():
+            row = await _current_pending(session, blueprint_id)
+            if row is not None:
+                await _store(
+                    session,
+                    row,
+                    extracted,
+                    estimated=without_guide or extracted.estimated_criteria,
+                )
+    except BlueprintInvalid as error:
+        await _fail(session, blueprint_id, error.message_de)
+    except Exception:
+        log.exception("could not store blueprint %s", blueprint_id)
+        await _fail(session, blueprint_id, UNEXPECTED_ERROR)

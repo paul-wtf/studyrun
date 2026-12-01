@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from studyrun.config import Settings
@@ -38,6 +40,7 @@ class BlueprintTaskOut(BaseModel):
 class BlueprintOut(BaseModel):
     status: BlueprintStatus
     error: str | None
+    waiting_reason: str | None
     duration_minutes: int | None
     total_points: float | None
     estimated_criteria: bool
@@ -48,6 +51,7 @@ def _out(row: ExamBlueprint) -> BlueprintOut:
     return BlueprintOut(
         status=row.status,
         error=row.error,
+        waiting_reason=row.waiting_reason if row.status == BlueprintStatus.pending else None,
         duration_minutes=row.duration_minutes,
         total_points=None if row.total_points is None else float(row.total_points),
         estimated_criteria=row.estimated_criteria,
@@ -65,6 +69,14 @@ async def _current(session: AsyncSession, subject_id: int) -> ExamBlueprint:
     if row is None:
         raise HTTPException(404, "Für dieses Fach gibt es noch keine Musterklausur.")
     return row
+
+
+async def _retire_current(session: AsyncSession, subject_id: int, now: datetime) -> None:
+    await session.execute(
+        update(ExamBlueprint)
+        .where(ExamBlueprint.subject_id == subject_id, ExamBlueprint.replaced_at.is_(None))
+        .values(replaced_at=now)
+    )
 
 
 async def _read_pdf(file: UploadFile, label: str, settings: Settings) -> tuple[bytes, int]:
@@ -99,11 +111,6 @@ async def upload_blueprint(
             422, f"{both} {pages} Seiten, höchstens {settings.exam_max_pages} gehen."
         )
 
-    await session.execute(
-        update(ExamBlueprint)
-        .where(ExamBlueprint.subject_id == subject_id, ExamBlueprint.replaced_at.is_(None))
-        .values(replaced_at=now)
-    )
     row = ExamBlueprint(
         subject_id=subject_id,
         exam_pdf=exam_pdf,
@@ -112,8 +119,14 @@ async def upload_blueprint(
         estimated_criteria=False,
         tasks=[],
     )
-    session.add(row)
-    await session.flush()
+    try:
+        async with session.begin_nested():
+            await _retire_current(session, subject_id, now)
+            session.add(row)
+    except IntegrityError:
+        raise HTTPException(
+            409, "Für dieses Fach wird gerade schon eine Musterklausur hochgeladen."
+        ) from None
     return _out(row)
 
 
@@ -129,5 +142,7 @@ async def retry_blueprint(subject_id: int, session: Session) -> BlueprintOut:
         raise HTTPException(409, "Nur eine fehlgeschlagene Auswertung lässt sich wiederholen.")
     row.status = BlueprintStatus.pending
     row.error = None
+    row.waiting_reason = None
+    row.waiting_since = None
     await session.flush()
     return _out(row)

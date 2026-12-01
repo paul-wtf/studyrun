@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from content.pdfs import build_pdf
 from exam.blueprints import blueprint, make_blueprint
 from sqlalchemy import select
@@ -5,7 +7,9 @@ from sqlalchemy.orm import undefer
 from study.helpers import make_subject
 
 from studyrun.deps import get_settings
+from studyrun.exam.extract import WAITING_FOR_BUDGET
 from studyrun.models.db import BlueprintStatus, ExamBlueprint, ExamTask, ExamTaskSource
+from studyrun.routes import exam as exam_routes
 
 
 def _files(exam: bytes | None = None, guide: bytes | None = None) -> dict:
@@ -37,6 +41,7 @@ async def test_upload_stores_both_documents_and_waits_for_extraction(api, db_ses
     assert resp.json() == {
         "status": "pending",
         "error": None,
+        "waiting_reason": None,
         "duration_minutes": None,
         "total_points": None,
         "estimated_criteria": False,
@@ -155,6 +160,7 @@ async def test_a_ready_blueprint_lists_tasks_without_their_material(api, db_sess
     assert resp.json() == {
         "status": "ready",
         "error": None,
+        "waiting_reason": None,
         "duration_minutes": 90,
         "total_points": 20.0,
         "estimated_criteria": True,
@@ -207,11 +213,46 @@ async def test_a_new_upload_replaces_the_blueprint_and_hides_its_tasks(api, db_s
     assert [task.blueprint_id for task in tasks] == [old.id]
 
 
+async def test_a_concurrent_upload_for_the_same_subject_is_a_conflict(api, db_session, monkeypatch):
+    client, _ = api
+    subject = await make_subject(db_session, "Deutsch")
+    await make_blueprint(db_session, subject)
+
+    async def raced(session, subject_id, now):
+        return None
+
+    monkeypatch.setattr(exam_routes, "_retire_current", raced)
+
+    resp = await client.post(f"/api/subjects/{subject.id}/blueprint", files=_files(build_pdf(1)))
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == (
+        "Für dieses Fach wird gerade schon eine Musterklausur hochgeladen."
+    )
+    assert (await client.get(f"/api/subjects/{subject.id}/blueprint")).status_code == 200
+
+
+async def test_a_waiting_blueprint_says_why(api, db_session):
+    client, _ = api
+    subject = await make_subject(db_session, "Deutsch")
+    await make_blueprint(db_session, subject, waiting_reason=WAITING_FOR_BUDGET)
+
+    resp = await client.get(f"/api/subjects/{subject.id}/blueprint")
+
+    assert resp.json()["status"] == "pending"
+    assert resp.json()["waiting_reason"] == WAITING_FOR_BUDGET
+
+
 async def test_retry_puts_a_failed_blueprint_back_in_line(api, db_session):
     client, _ = api
     subject = await make_subject(db_session, "Deutsch")
     row = await make_blueprint(
-        db_session, subject, status=BlueprintStatus.failed, error="Die Aufgaben ergeben 3 Punkte."
+        db_session,
+        subject,
+        status=BlueprintStatus.failed,
+        error="Die Aufgaben ergeben 3 Punkte.",
+        waiting_reason=WAITING_FOR_BUDGET,
+        waiting_since=datetime.fromisoformat("2026-12-01T12:00:00+01:00"),
     )
 
     resp = await client.post(f"/api/subjects/{subject.id}/blueprint/retry")
@@ -221,6 +262,7 @@ async def test_retry_puts_a_failed_blueprint_back_in_line(api, db_session):
     assert resp.json()["error"] is None
     await db_session.refresh(row)
     assert (row.status, row.error) == (BlueprintStatus.pending, None)
+    assert (row.waiting_reason, row.waiting_since) == (None, None)
 
 
 async def test_retry_needs_a_failed_blueprint(api, db_session):

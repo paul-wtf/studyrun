@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from studyrun.ai.budget import BudgetExceeded
 from studyrun.ai.ledger import record_call
-from studyrun.ai.llm import AnthropicLLM, LLMUnavailable, pdf_block
+from studyrun.ai.llm import AnthropicLLM, LLMBusy, LLMUnavailable, pdf_block
 from studyrun.ai.pricing import Usage
 from studyrun.config import Settings
 from studyrun.models.db import ApiCall, Feature
@@ -129,32 +129,122 @@ async def test_structured_request_and_cost(db_session):
     assert call.cost_usd == Decimal("0.008000")
 
 
-async def test_exam_calls_use_the_grading_model_with_room_for_a_whole_exam(db_session):
-    api = Api(httpx2.Response(200, json=_message('{"score": 2, "feedback": "Gut."}')))
+def _sse(*events: dict) -> httpx2.Response:
+    body = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+    return httpx2.Response(
+        200, headers={"content-type": "text/event-stream"}, content=body.encode()
+    )
+
+
+def _streamed(text: str, *, tail: tuple[dict, ...] | None = None) -> httpx2.Response:
+    start = {**_message(""), "stop_reason": None, "usage": {**USAGE, "output_tokens": 1}}
+    head = (
+        {"type": "message_start", "message": start},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}},
+    )
+    end = (
+        {"type": "content_block_stop", "index": 0},
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "usage": {"output_tokens": 200},
+        },
+        {"type": "message_stop"},
+    )
+    return _sse(*head, *(end if tail is None else tail))
+
+
+def _exam_llm(api: Api, **settings) -> AnthropicLLM:
     client = AsyncAnthropic(
         api_key="test-key",
-        max_retries=0,
+        max_retries=2,
         http_client=DefaultAsyncHttpxClient(transport=httpx2.MockTransport(api)),
     )
-    settings = Settings(anthropic_api_key="test-key", model_grade="claude-sonnet-5-5")
-    llm = AnthropicLLM(settings, client=client)
+    return AnthropicLLM(Settings(anthropic_api_key="test-key", **settings), client=client)
 
-    await llm.structured(
-        session=db_session,
-        feature=Feature.exam,
+
+async def _exam_call(llm: AnthropicLLM, session, feature: Feature = Feature.exam_build, **kw):
+    return await llm.structured(
+        session=session,
+        feature=feature,
         system="Du liest Musterklausuren.",
         content=CONTENT,
         schema=Grade,
         now=NOW,
+        **kw,
+    )
+
+
+async def test_exam_calls_stream_with_room_for_a_whole_exam(db_session):
+    api = Api(_streamed('{"score": 2, "feedback": "Gut."}'))
+    llm = _exam_llm(api, model_grade="claude-sonnet-5-5")
+
+    assert await _exam_call(llm, db_session) == Grade(score=2, feedback="Gut.")
+
+    body = api.body()
+    assert body["stream"] is True
+    assert body["model"] == "claude-sonnet-5-5"
+    assert body["max_tokens"] == 64_000
+    assert body["output_config"]["effort"] == "high"
+    assert body["fallbacks"] == "default"
+    assert api.requests[0].extensions["timeout"]["read"] == 120
+    [call] = await _calls(db_session)
+    assert (call.feature, call.cost_usd) == (Feature.exam_build, Decimal("0.008000"))
+
+
+async def test_overrides_pick_model_effort_and_length(db_session):
+    api = Api(_streamed('{"score": 1, "feedback": "Ok."}'))
+    llm = _exam_llm(api)
+
+    await _exam_call(
+        llm,
+        db_session,
+        Feature.exam,
+        model="claude-sonnet-5-5",
+        effort="medium",
+        max_tokens=8_000,
     )
 
     body = api.body()
-    assert body["model"] == "claude-sonnet-5-5"
-    assert body["max_tokens"] == 32_000
-    assert body["output_config"]["effort"] == "high"
-    assert api.requests[0].extensions["timeout"]["read"] == 900
-    [call] = await _calls(db_session)
-    assert call.feature == Feature.exam
+    assert (body["model"], body["output_config"]["effort"], body["max_tokens"]) == (
+        "claude-sonnet-5-5",
+        "medium",
+        8_000,
+    )
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx2.Response(529, json={"type": "error", "error": {"type": "overloaded_error"}}),
+        httpx2.Response(429, json={"type": "error", "error": {"type": "rate_limit_error"}}),
+        _streamed(
+            '{"sco',
+            tail=(
+                {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}},
+            ),
+        ),
+    ],
+)
+async def test_a_busy_api_is_reported_once_without_retries(db_session, response):
+    api = Api(response)
+
+    with pytest.raises(LLMBusy) as exc:
+        await _exam_call(_exam_llm(api), db_session)
+
+    assert exc.value.retryable
+    assert len(api.requests) == 1
+
+
+async def test_a_stalled_stream_is_unavailable_and_not_retried(db_session):
+    api = Api(httpx2.ReadTimeout("stalled"))
+
+    with pytest.raises(LLMUnavailable) as exc:
+        await _exam_call(_exam_llm(api), db_session)
+
+    assert not isinstance(exc.value, LLMBusy)
+    assert len(api.requests) == 1
 
 
 async def test_structured_refusal_is_unavailable_and_still_billed(db_session):
