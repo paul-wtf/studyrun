@@ -25,6 +25,7 @@ from studyrun.models.db import (
     ExamTaskStatus,
     PracticeExam,
 )
+from studyrun.routes.practice import EXAM_OPEN
 
 NOW = datetime(2026, 12, 1, 11, 0, tzinfo=UTC)
 WEBP = b"RIFF\x10\x00\x00\x00WEBPVP8 erfunden"
@@ -79,6 +80,12 @@ async def test_practising_hands_out_the_sample_without_its_solution(api, clock, 
         ],
         "criteria": [{"criterion": "Kriterium 1", "points": 4}],
         "alternative": {"key": "a1", "title": "Fehlertext"},
+        "limits": {
+            "max_pages": 10,
+            "image_max_bytes": 3 * 1024 * 1024,
+            "total_max_bytes": 20 * 1024 * 1024,
+            "text_max_chars": 50_000,
+        },
     }
     assert "expected" not in json.dumps(body)
     assert (await client.get(f"/api/exam-tasks/{body['id']}")).json() == body
@@ -199,6 +206,8 @@ async def test_photos_are_stored_in_page_order_with_their_real_type(api, clock, 
     page = await client.get(f"/api/exam-answers/{answer_id}/images/2")
     assert (page.status_code, page.content) == (200, JPEG)
     assert page.headers["content-type"] == "image/jpeg"
+    assert page.headers["x-content-type-options"] == "nosniff"
+    assert page.headers["cache-control"] == "private, max-age=31536000, immutable"
     assert (await client.get(f"/api/exam-answers/{answer_id}/images/4")).status_code == 404
 
 
@@ -221,6 +230,12 @@ async def test_photos_alone_are_an_answer(api, clock, db_session, ready):
         ("b", [PNG] * 11, 422, "Höchstens 10 Seiten pro Antwort."),
         ("b", [PNG, b"GIF89a erfunden"], 422, "Seite 2 ist kein JPEG-, PNG- oder WebP-Bild."),
         ("b", [PNG + b"x" * (3 * 1024 * 1024)], 413, None),
+        (
+            "b",
+            [PNG + b"x" * (3 * 1024 * 1024 - len(PNG))] * 7,
+            413,
+            "Die Seiten sind zusammen zu groß (höchstens 20 MB).",
+        ),
         ("a", [PNG], 422, "Einen Fehlertext beantwortest du Zeile für Zeile."),
     ],
 )
@@ -355,6 +370,10 @@ async def test_a_practice_exam_runs_on_the_sample_tasks(api, clock, db_session, 
     body = resp.json()
     assert body["deadline"] == "2026-12-01T12:30:00Z"
     assert body["answers_until"] == "2026-12-01T12:45:00Z"
+    assert body["now"] == "2026-12-01T11:00:00Z"
+    clock.now = NOW + timedelta(minutes=7)
+    shown = (await client.get(f"/api/practice-exams/{body['id']}")).json()
+    assert shown["now"] == "2026-12-01T11:07:00Z"
     assert (body["finished_at"], body["expired"], body["grading"]) == (None, False, False)
     assert (body["pass_mark"], body["points"], body["max_points"], body["passed"]) == (
         50,
@@ -519,7 +538,7 @@ async def test_an_exam_answer_must_belong_to_the_exam(api, clock, db_session, re
     )
 
 
-async def test_a_long_forgotten_practice_exam_is_finished_when_a_new_one_starts(
+async def test_an_open_practice_exam_gives_way_to_a_new_one_once_its_answer_time_is_over(
     api, clock, db_session, ready
 ):
     client, _ = api
@@ -528,13 +547,16 @@ async def test_a_long_forgotten_practice_exam_is_finished_when_a_new_one_starts(
     for key in ("a", "b"):
         await make_generated(db_session, row, key, "a1" if key == "a" else "b1")
 
-    clock.now = NOW + timedelta(minutes=181)
+    clock.now = NOW + timedelta(minutes=105)
+    early = await client.post(f"/api/subjects/{subject.id}/practice-exams")
+    clock.now = NOW + timedelta(minutes=105, seconds=1)
     new = await client.post(f"/api/subjects/{subject.id}/practice-exams")
 
+    assert (early.status_code, early.json()["detail"]) == (409, EXAM_OPEN)
     assert new.status_code == 201
     assert new.json()["id"] != old["id"]
     stale = await db_session.get(PracticeExam, old["id"])
-    assert stale.finished_at == NOW + timedelta(minutes=181)
+    assert stale.finished_at == NOW + timedelta(minutes=105, seconds=1)
 
 
 async def test_practice_exams_need_a_ready_blueprint(api, clock, db_session):

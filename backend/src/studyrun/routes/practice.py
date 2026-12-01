@@ -65,6 +65,13 @@ class TextLineOut(BaseModel):
     errors: int
 
 
+class AnswerLimitsOut(BaseModel):
+    max_pages: int
+    image_max_bytes: int
+    total_max_bytes: int
+    text_max_chars: int
+
+
 class PracticeTaskOut(BaseModel):
     id: int
     subject_id: int
@@ -80,6 +87,7 @@ class PracticeTaskOut(BaseModel):
     lines: list[TextLineOut] | None
     criteria: list[CriterionOut]
     alternative: AlternativeOut
+    limits: AnswerLimitsOut
 
 
 class ExamAnswerIn(BaseModel):
@@ -159,6 +167,7 @@ class PracticeExamOut(BaseModel):
     deadline: datetime
     answers_until: datetime
     finished_at: datetime | None
+    now: datetime
     expired: bool
     grading: bool
     pass_mark: int
@@ -196,7 +205,7 @@ def _spec(blueprint: ExamBlueprint, task: ExamTask) -> BlueprintTask:
     return spec
 
 
-def _task_out(task: ExamTask, blueprint: ExamBlueprint) -> PracticeTaskOut:
+def _task_out(task: ExamTask, blueprint: ExamBlueprint, settings: Settings) -> PracticeTaskOut:
     spec = _spec(blueprint, task)
     alternative = next(alt for alt in spec.alternatives if alt.key == task.alternative)
     payload = task.payload
@@ -220,6 +229,12 @@ def _task_out(task: ExamTask, blueprint: ExamBlueprint) -> PracticeTaskOut:
         ),
         criteria=[CriterionOut.model_validate(c) for c in payload["criteria"]],
         alternative=AlternativeOut(key=alternative.key, title=alternative.title),
+        limits=AnswerLimitsOut(
+            max_pages=settings.answer_max_pages,
+            image_max_bytes=settings.answer_image_max_bytes,
+            total_max_bytes=settings.answer_total_max_bytes,
+            text_max_chars=TEXT_MAX_CHARS,
+        ),
     )
 
 
@@ -282,7 +297,7 @@ def _rng(now: datetime) -> random.Random:
 
 @router.post("/subjects/{subject_id}/practice/{task_key}")
 async def practise_task(
-    subject_id: int, task_key: str, session: Session, now: Now
+    subject_id: int, task_key: str, session: Session, settings: AppSettings, now: Now
 ) -> PracticeTaskOut:
     blueprint = await _ready_blueprint(session, subject_id)
     if blueprint_task(blueprint, task_key) is None:
@@ -291,15 +306,15 @@ async def practise_task(
         task = await task_to_practise(session, blueprint, task_key, _rng(now), now)
     except Unavailable as exc:
         raise HTTPException(409, exc.message_de) from None
-    return _task_out(task, blueprint)
+    return _task_out(task, blueprint, settings)
 
 
 @router.get("/exam-tasks/{task_id}")
-async def get_exam_task(task_id: int, session: Session) -> PracticeTaskOut:
+async def get_exam_task(task_id: int, session: Session, settings: AppSettings) -> PracticeTaskOut:
     task, blueprint = await _task(session, task_id)
     if task.status != ExamTaskStatus.ready:
         raise HTTPException(404, TASK_NOT_FOUND)
-    return _task_out(task, blueprint)
+    return _task_out(task, blueprint, settings)
 
 
 @router.get("/exam-tasks/{task_id}/answers")
@@ -358,7 +373,17 @@ async def _parse_answer(
             text = field if isinstance(field, str) else None
             uploads = [u for u in form.getlist("images") if isinstance(u, UploadFile)]
             _check_answer(spec, payload, text, None, len(uploads), settings)
-            images = [await _read_image(u, n, settings) for n, u in enumerate(uploads, start=1)]
+            images: list[tuple[str, bytes]] = []
+            total = 0
+            for n, upload in enumerate(uploads, start=1):
+                image = await _read_image(upload, n, settings)
+                total += len(image[1])
+                if total > settings.answer_total_max_bytes:
+                    limit = _megabytes(settings.answer_total_max_bytes)
+                    raise HTTPException(
+                        413, f"Die Seiten sind zusammen zu groß (höchstens {limit} MB)."
+                    )
+                images.append(image)
         return text, None, images
     try:
         body = ExamAnswerIn.model_validate_json(await request.body())
@@ -524,7 +549,14 @@ async def get_answer_image(answer_id: int, n: int, session: Session) -> Response
     )
     if image is None:
         raise HTTPException(404, "Seite nicht gefunden.")
-    return Response(content=image.data, media_type=image.mime, headers={"Cache-Control": "private"})
+    return Response(
+        content=image.data,
+        media_type=image.mime,
+        headers={
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/exam-answers/{answer_id}/retry", status_code=202)
@@ -543,7 +575,9 @@ async def retry_answer(answer_id: int, session: Session) -> AnswerOut:
     return _answer_out(answer, task, pages.get(answer.id, 0))
 
 
-async def _exam_out(session: AsyncSession, exam: PracticeExam, now: datetime) -> PracticeExamOut:
+async def _exam_out(
+    session: AsyncSession, exam: PracticeExam, settings: Settings, now: datetime
+) -> PracticeExamOut:
     blueprint = await session.get(ExamBlueprint, exam.blueprint_id)
     assert blueprint is not None
     ids = [entry["task_id"] for entry in exam.entries]
@@ -561,7 +595,7 @@ async def _exam_out(session: AsyncSession, exam: PracticeExam, now: datetime) ->
         answer = answers.get(task_id)
         entries.append(
             PracticeExamEntryOut(
-                task=_task_out(task, blueprint),
+                task=_task_out(task, blueprint, settings),
                 answer=None
                 if answer is None
                 else _answer_out(answer, task, pages.get(answer.id, 0)),
@@ -575,6 +609,7 @@ async def _exam_out(session: AsyncSession, exam: PracticeExam, now: datetime) ->
         deadline=exam.deadline,
         answers_until=exam.deadline + ANSWER_GRACE,
         finished_at=exam.finished_at,
+        now=now,
         expired=not finished and now >= exam.deadline,
         grading=finished and any(a.status in _OPEN for a in answers.values()),
         pass_mark=exam.pass_mark,
@@ -602,11 +637,13 @@ async def _open_exam(session: AsyncSession, subject_id: int) -> PracticeExam | N
 
 
 @router.post("/subjects/{subject_id}/practice-exams", status_code=201)
-async def start_exam(subject_id: int, session: Session, now: Now) -> PracticeExamOut:
+async def start_exam(
+    subject_id: int, session: Session, settings: AppSettings, now: Now
+) -> PracticeExamOut:
     subject = await _get_subject(session, subject_id)
     blueprint = await _ready_blueprint(session, subject_id)
     running = await _open_exam(session, subject_id)
-    if running is not None and now - running.deadline > running.deadline - running.started_at:
+    if running is not None and now > running.deadline + ANSWER_GRACE:
         await finish_practice_exam(session, running, now)
         running = None
     if running is not None:
@@ -618,19 +655,23 @@ async def start_exam(subject_id: int, session: Session, now: Now) -> PracticeExa
         raise HTTPException(409, EXAM_OPEN) from None
     except Unavailable as exc:
         raise HTTPException(409, exc.message_de) from None
-    return await _exam_out(session, exam, now)
+    return await _exam_out(session, exam, settings, now)
 
 
 @router.get("/practice-exams/{exam_id}")
-async def get_exam(exam_id: int, session: Session, now: Now) -> PracticeExamOut:
-    return await _exam_out(session, await _get_exam(session, exam_id), now)
+async def get_exam(
+    exam_id: int, session: Session, settings: AppSettings, now: Now
+) -> PracticeExamOut:
+    return await _exam_out(session, await _get_exam(session, exam_id), settings, now)
 
 
 @router.post("/practice-exams/{exam_id}/finish")
-async def finish_exam(exam_id: int, session: Session, now: Now) -> PracticeExamOut:
+async def finish_exam(
+    exam_id: int, session: Session, settings: AppSettings, now: Now
+) -> PracticeExamOut:
     exam = await _get_exam(session, exam_id, lock=True)
     await finish_practice_exam(session, exam, now)
-    return await _exam_out(session, exam, now)
+    return await _exam_out(session, exam, settings, now)
 
 
 @router.get("/subjects/{subject_id}/practice-exams")
