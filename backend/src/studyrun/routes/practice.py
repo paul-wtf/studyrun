@@ -351,7 +351,7 @@ async def _parse_answer(
     request: Request, spec: BlueprintTask, payload: dict[str, Any], settings: Settings
 ) -> tuple[str | None, list[str] | None, list[tuple[str, bytes]]]:
     if request.headers.get("content-type", "").startswith("multipart/form-data"):
-        async with request.form(max_files=settings.answer_max_pages + 1) as form:
+        async with request.form(max_files=settings.answer_max_pages * 2) as form:
             field = form.get("text")
             text = field if isinstance(field, str) else None
             uploads = [u for u in form.getlist("images") if isinstance(u, UploadFile)]
