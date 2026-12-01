@@ -1,0 +1,133 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { mockApi } from '#lib/test/mockApi.ts';
+import { blueprint, writtenTask } from '#lib/test/examFixtures.ts';
+
+const nav = vi.hoisted(() => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => nav);
+
+import BlueprintCard from './BlueprintCard.svelte';
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const none = () => json(404, { detail: 'Für dieses Fach gibt es noch keine Musterklausur.' });
+const pdf = (name: string) => new File(['%PDF'], name, { type: 'application/pdf' });
+
+describe('BlueprintCard', () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    nav.goto.mockReset();
+  });
+
+  it('uploads the sample exam with its marking guide and then waits for the extraction', async () => {
+    const { calls } = mockApi({
+      'GET /api/subjects/1/blueprint': none,
+      'POST /api/subjects/1/blueprint': () => json(202, blueprint({ status: 'pending', tasks: [], duration_minutes: null, total_points: null }))
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    const card = await screen.findByRole('region', { name: 'Musterklausur' });
+    expect(await within(card).findByRole('button', { name: 'Hochladen' })).toBeDisabled();
+    await userEvent.upload(within(card).getByLabelText('Klausur (PDF)'), pdf('klausur.pdf'));
+    await userEvent.upload(within(card).getByLabelText('Lösungshinweise (PDF, optional)'), pdf('loesung.pdf'));
+    await userEvent.click(within(card).getByRole('button', { name: 'Hochladen' }));
+    expect(await within(card).findByText(/Wird ausgewertet/)).toBeInTheDocument();
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post?.body).toMatchObject({ exam: expect.any(File), guide: expect.any(File) });
+    expect((post?.body as { exam: File }).exam.name).toBe('klausur.pdf');
+  });
+
+  it('sends the exam alone when no marking guide is picked and shows a rejected upload', async () => {
+    const { calls } = mockApi({
+      'GET /api/subjects/1/blueprint': none,
+      'POST /api/subjects/1/blueprint': () => json(422, { detail: 'Klausur: Das PDF enthält keinen Text.' })
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    await userEvent.upload(await screen.findByLabelText('Klausur (PDF)'), pdf('klausur.pdf'));
+    await userEvent.click(screen.getByRole('button', { name: 'Hochladen' }));
+    expect(await screen.findByText('Klausur: Das PDF enthält keinen Text.')).toBeInTheDocument();
+    expect(Object.keys(calls.find((c) => c.method === 'POST')?.body as object)).toEqual(['exam']);
+  });
+
+  it('polls a pending blueprint every few seconds, shows why it waits and then lists the tasks', async () => {
+    let n = 0;
+    const { calls } = mockApi({
+      'GET /api/subjects/1/blueprint': () =>
+        n++ === 0
+          ? blueprint({ status: 'pending', tasks: [], waiting_reason: 'Wartet auf das Tagesbudget für die Erzeugung.' })
+          : blueprint()
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    expect(await screen.findByText('Wartet auf das Tagesbudget für die Erzeugung.')).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(await screen.findByText('Fehlertext')).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(calls.filter((c) => c.path === '/api/subjects/1/blueprint')).toHaveLength(2);
+  });
+
+  it('shows a failed extraction and retries it', async () => {
+    const { calls } = mockApi({
+      'GET /api/subjects/1/blueprint': blueprint({ status: 'failed', tasks: [], error: 'Die Klausur ließ sich nicht auswerten.' }),
+      'POST /api/subjects/1/blueprint/retry': () => json(202, blueprint({ status: 'pending', tasks: [] }))
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    expect(await screen.findByText('Die Klausur ließ sich nicht auswerten.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Nochmal auswerten' }));
+    expect(await screen.findByText(/Wird ausgewertet/)).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/subjects/1/blueprint/retry')).toBe(true);
+  });
+
+  it('lists the tasks with points and alternatives and says when criteria are estimated', async () => {
+    mockApi({ 'GET /api/subjects/1/blueprint': blueprint({ estimated_criteria: true }) });
+    render(BlueprintCard, { subjectId: 1 });
+    const list = await screen.findByRole('list', { name: 'Aufgaben' });
+    const items = within(list).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent('Fehlertext');
+    expect(items[0]).toHaveTextContent('10 Punkte');
+    expect(items[1]).toHaveTextContent('Bericht oder Stellungnahme');
+    expect(items[1]).toHaveTextContent('Eine von 2 Varianten: Bericht, Stellungnahme');
+    expect(screen.getByText('120 Minuten · 40 Punkte')).toBeInTheDocument();
+    expect(screen.getByText(/die Bewertungskriterien geschätzt/)).toBeInTheDocument();
+  });
+
+  it('hands out a task and opens it', async () => {
+    const { calls } = mockApi({
+      'GET /api/subjects/1/blueprint': blueprint(),
+      'POST /api/subjects/1/practice/b': writtenTask({ id: 7 })
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    await userEvent.click(await screen.findByRole('button', { name: 'Aufgabe üben: Bericht oder Stellungnahme' }));
+    await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/practice/7'));
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+
+  it('shows why no task is ready yet and lets the learner try again later', async () => {
+    let n = 0;
+    mockApi({
+      'GET /api/subjects/1/blueprint': blueprint(),
+      'POST /api/subjects/1/practice/a': () =>
+        n++ === 0 ? json(409, { detail: 'Die nächste Variante wird gerade erzeugt.' }) : writtenTask({ id: 9 })
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    await userEvent.click(await screen.findByRole('button', { name: 'Aufgabe üben: Fehlertext' }));
+    expect(await screen.findByText(/Die nächste Variante wird gerade erzeugt\. Versuch es später noch einmal\./)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Aufgabe üben: Fehlertext' }));
+    await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/practice/9'));
+  });
+
+  it('replaces a ready blueprint with a new upload', async () => {
+    mockApi({
+      'GET /api/subjects/1/blueprint': blueprint(),
+      'POST /api/subjects/1/blueprint': () => json(202, blueprint({ status: 'pending', tasks: [] }))
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    await screen.findByText('Fehlertext');
+    await userEvent.click(screen.getByText('Andere Musterklausur hochladen'));
+    await userEvent.upload(screen.getByLabelText('Klausur (PDF)'), pdf('neu.pdf'));
+    await userEvent.click(screen.getByRole('button', { name: 'Hochladen' }));
+    expect(await screen.findByText(/Wird ausgewertet/)).toBeInTheDocument();
+  });
+});

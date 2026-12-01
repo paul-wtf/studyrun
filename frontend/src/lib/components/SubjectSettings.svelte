@@ -41,7 +41,7 @@
       <input type="date" bind:value={notBefore} oninput={() => (saved = false)} />
     </label>
     <label>
-      Bestehensgrenze Bosskampf (%)
+      Bestehensgrenze (%)
       <input type="number" min="1" max="100" step="1" bind:value={passMark} oninput={() => (saved = false)} />
     </label>
     <label>

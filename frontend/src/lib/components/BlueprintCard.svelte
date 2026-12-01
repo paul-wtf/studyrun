@@ -1,0 +1,197 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { api, ApiError, errorText, SessionExpiredError } from '#lib/api/client.ts';
+  import type { Blueprint, BlueprintTask, PracticeTask } from '#lib/api/models.ts';
+  import { points } from '#lib/format.ts';
+
+  const POLL_MS = 3_000;
+
+  let { subjectId }: { subjectId: number } = $props();
+
+  let blueprint = $state<Blueprint | null>(null);
+  let loaded = $state(false);
+  let error = $state('');
+  let exam = $state<File | null>(null);
+  let guide = $state<File | null>(null);
+  let uploading = $state(false);
+  let uploadError = $state('');
+  let uploads = $state(0);
+  let replacing = $state(false);
+  let busy = $state(false);
+  let picking = $state<string | null>(null);
+  let taskErrors = $state<Record<string, string>>({});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let alive = true;
+
+  const facts = $derived(
+    [
+      blueprint?.duration_minutes != null ? `${blueprint.duration_minutes} Minuten` : null,
+      blueprint?.total_points != null ? `${points(blueprint.total_points)} Punkte` : null
+    ].filter(Boolean).join(' · ')
+  );
+
+  function show(next: Blueprint | null) {
+    blueprint = next;
+    clearTimeout(timer);
+    if (alive && next?.status === 'pending') timer = setTimeout(load, POLL_MS);
+  }
+
+  async function load() {
+    try {
+      show(await api.get<Blueprint>(`/api/subjects/${subjectId}/blueprint`));
+      error = '';
+    } catch (e) {
+      if (e instanceof SessionExpiredError) return;
+      if (e instanceof ApiError && e.status === 404) show(null);
+      else {
+        error = errorText(e);
+        show(blueprint);
+      }
+    }
+    loaded = true;
+  }
+
+  async function upload() {
+    if (!exam || uploading) return;
+    uploading = true;
+    uploadError = '';
+    const form = new FormData();
+    form.append('exam', exam);
+    if (guide) form.append('guide', guide);
+    try {
+      show(await api.post<Blueprint>(`/api/subjects/${subjectId}/blueprint`, form));
+      exam = null;
+      guide = null;
+      taskErrors = {};
+      replacing = false;
+      uploads++;
+    } catch (e) {
+      if (!(e instanceof SessionExpiredError)) uploadError = errorText(e);
+    } finally {
+      uploading = false;
+    }
+  }
+
+  async function retry() {
+    busy = true;
+    error = '';
+    try {
+      show(await api.post<Blueprint>(`/api/subjects/${subjectId}/blueprint/retry`));
+    } catch (e) {
+      if (!(e instanceof SessionExpiredError)) error = errorText(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function practise(task: BlueprintTask) {
+    picking = task.key;
+    taskErrors = { ...taskErrors, [task.key]: '' };
+    try {
+      const handed = await api.post<PracticeTask>(`/api/subjects/${subjectId}/practice/${encodeURIComponent(task.key)}`);
+      await goto(`/practice/${handed.id}`);
+    } catch (e) {
+      if (e instanceof SessionExpiredError) return;
+      const later = e instanceof ApiError && e.status === 409 ? ' Versuch es später noch einmal.' : '';
+      taskErrors = { ...taskErrors, [task.key]: errorText(e) + later };
+    } finally {
+      picking = null;
+    }
+  }
+
+  onMount(() => {
+    void load();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  });
+</script>
+
+{#snippet uploadForm()}
+  {#key uploads}
+  <form class="stack" onsubmit={(e) => { e.preventDefault(); void upload(); }}>
+    <label>
+      Klausur (PDF)
+      <input type="file" accept="application/pdf" disabled={uploading} onchange={(e) => { exam = e.currentTarget.files?.[0] ?? null; uploadError = ''; }} />
+    </label>
+    <label>
+      Lösungshinweise (PDF, optional)
+      <input type="file" accept="application/pdf" disabled={uploading} onchange={(e) => { guide = e.currentTarget.files?.[0] ?? null; uploadError = ''; }} />
+    </label>
+    <button type="submit" class="primary" disabled={uploading || !exam}>{uploading ? 'Wird hochgeladen …' : 'Hochladen'}</button>
+    {#if uploadError}<p class="error" role="alert">{uploadError}</p>{/if}
+  </form>
+  {/key}
+{/snippet}
+
+<section class="card stack" aria-labelledby="blueprint-title">
+  <h2 id="blueprint-title">Musterklausur</h2>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if !loaded}
+    <p class="muted">Wird geladen …</p>
+  {:else if blueprint === null}
+    <p class="muted">
+      Lade eine alte Klausur hoch, am besten mit Lösungshinweisen oder Erwartungshorizont. Ihre Aufgaben werden zu
+      Übungsaufgaben, danach kommen neue Varianten derselben Art.
+    </p>
+    {@render uploadForm()}
+  {:else}
+    {#if blueprint.status === 'pending'}
+      <p class="status">Wird ausgewertet – das kann einige Minuten dauern.</p>
+      {#if blueprint.waiting_reason}<p class="muted">{blueprint.waiting_reason}</p>{/if}
+    {:else if blueprint.status === 'failed'}
+      <p class="error">{blueprint.error ?? 'Die Auswertung ist fehlgeschlagen.'}</p>
+      <button type="button" disabled={busy} onclick={retry}>Nochmal auswerten</button>
+    {:else}
+      {#if facts}<p class="muted">{facts}</p>{/if}
+      {#if blueprint.estimated_criteria}
+        <p class="muted">Ohne Lösungshinweise sind die Bewertungskriterien geschätzt.</p>
+      {/if}
+      <ul class="tasks" aria-label="Aufgaben">
+        {#each blueprint.tasks as task (task.key)}
+          <li>
+            <div class="task">
+              <div class="what">
+                <strong>{task.title}</strong>
+                <span class="muted">{points(task.points)} Punkte</span>
+                {#if task.alternatives.length > 1}
+                  <span class="muted alternatives">
+                    Eine von {task.alternatives.length} Varianten: {task.alternatives.map((a) => a.title).join(', ')}
+                  </span>
+                {/if}
+              </div>
+              <button
+                type="button"
+                aria-label="Aufgabe üben: {task.title}"
+                disabled={picking !== null}
+                onclick={() => practise(task)}
+              >{picking === task.key ? 'Wird geöffnet …' : 'Aufgabe üben'}</button>
+            </div>
+            {#if taskErrors[task.key]}<p class="error" role="alert">{taskErrors[task.key]}</p>{/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    <details bind:open={replacing}>
+      <summary>Andere Musterklausur hochladen</summary>
+      <p class="muted">Ersetzt die bisherige. Was du schon geübt hast, bleibt erhalten.</p>
+      {@render uploadForm()}
+    </details>
+  {/if}
+</section>
+
+<style>
+  h2 { font-size: 1rem; color: var(--text-muted); margin: 0; }
+  section p { margin-bottom: 0; }
+  .status { font-weight: 600; }
+  input[type='file'] { display: block; margin-top: 0.5rem; }
+  .tasks { list-style: none; padding: 0; margin-bottom: 0; display: grid; gap: 0.75rem; }
+  .tasks li + li { border-top: 1px solid var(--surface0); padding-top: 0.75rem; }
+  .task { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+  .what { display: flex; flex-direction: column; gap: 0.1rem; flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+  .task button { min-height: 44px; padding: 0.4rem 1rem; }
+  .tasks .error { margin-top: 0.4rem; }
+  details > p { margin: 0 0 0.75rem; }
+</style>

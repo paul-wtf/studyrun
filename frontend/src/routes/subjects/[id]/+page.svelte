@@ -5,6 +5,7 @@
   import { api, errorText, SessionExpiredError } from '#lib/api/client.ts';
   import type { Attempt, AttemptStatus, CurrentRun, MockExam, MockSummary, Module, Plan, Progress, Subject } from '#lib/api/models.ts';
   import { deDate, deDateTime, today } from '#lib/dates.ts';
+  import BlueprintCard from '#lib/components/BlueprintCard.svelte';
   import PlanEntryCard from '#lib/components/PlanEntryCard.svelte';
   import ProgressBars from '#lib/components/ProgressBars.svelte';
   import SubjectSettings from '#lib/components/SubjectSettings.svelte';
@@ -107,16 +108,18 @@
       {/if}
       {#if openMock}
         <a class="btn block" href="/mock/{openMock.id}">
-          {openMock.finishing ? 'Auswertung abschließen' : openMock.expired ? 'Abgelaufen – Auswertung abschließen' : 'Bosskampf fortsetzen'}
+          {openMock.finishing ? 'Auswertung abschließen' : openMock.expired ? 'Abgelaufen – Auswertung abschließen' : 'Fragen-Test fortsetzen'}
         </a>
       {:else if subject.unlocked}
-        <button type="button" class="block" disabled={busy} onclick={mock}>Bosskampf</button>
-        <p class="muted">Probeprüfung über {subject.duration_minutes} Minuten, Auswertung erst am Ende, bestanden ab {subject.pass_mark} %.</p>
+        <button type="button" class="block" disabled={busy} onclick={mock}>Fragen-Test</button>
+        <p class="muted">Test mit Fragen aus dem Fach über {subject.duration_minutes} Minuten, Auswertung erst am Ende, bestanden ab {subject.pass_mark} %.</p>
       {:else}
-        <p class="muted">Der Bosskampf öffnet bei 80 % eingeführter Kapitel (jetzt {pct(subject.introduced_share)} %).</p>
+        <p class="muted">Der Fragen-Test öffnet bei 80 % eingeführter Kapitel (jetzt {pct(subject.introduced_share)} %).</p>
       {/if}
       {#if mockError}<p class="error" role="alert">{mockError}</p>{/if}
     </section>
+
+    <BlueprintCard subjectId={id} />
 
     {#if entry}
       <PlanEntryCard {entry} {subject} today={day} onchange={load} />
@@ -168,7 +171,7 @@
 
     {#if mocks.length}
       <section class="card" aria-labelledby="mocks-title">
-        <h2 id="mocks-title">Bosskämpfe</h2>
+        <h2 id="mocks-title">Fragen-Tests</h2>
         <ul class="plain rows">
           {#each mocks as m (m.id)}
             <li>

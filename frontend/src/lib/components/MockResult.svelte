@@ -29,7 +29,7 @@
 <div class="stack">
   {#if result}
     <section class="card stack" aria-label="Ergebnis">
-      <p class="muted">Bosskampf · {exam.subject_name}</p>
+      <p class="muted">Fragen-Test · {exam.subject_name}</p>
       <div class="total">
         <span class="pct">{result.score} %</span>
         <span class="chip" class:good={result.passed} class:bad={!result.passed}>{result.passed ? 'Bestanden' : 'Nicht bestanden'}</span>

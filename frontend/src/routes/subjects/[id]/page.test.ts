@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { mockApi } from '#lib/test/mockApi.ts';
 import { planEntry, subject } from '#lib/test/planFixtures.ts';
+import { blueprint } from '#lib/test/examFixtures.ts';
 
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/state', () => ({ page: { params: { id: '1' } } }));
@@ -27,6 +28,7 @@ function routes(extra: Record<string, unknown> = {}, s = subject({ module_ids: [
     'GET /api/modules': MODULES,
     'GET /api/runs/current?subject_id=1': { run: null },
     'GET /api/subjects/1/mocks': [],
+    'GET /api/subjects/1/blueprint': blueprint(),
     ...extra
   };
 }
@@ -64,6 +66,13 @@ describe('subject page', () => {
     expect(await screen.findByText('geschätzt: 600 Fragen')).toBeInTheDocument();
   });
 
+  it('shows the sample exam card with its tasks', async () => {
+    mockApi(routes());
+    render(Page);
+    const card = await screen.findByRole('region', { name: 'Musterklausur' });
+    expect(await within(card).findByRole('button', { name: 'Aufgabe üben: Fehlertext' })).toBeInTheDocument();
+  });
+
   it('starts a subject run', async () => {
     mockApi(routes());
     render(Page);
@@ -81,7 +90,7 @@ describe('subject page', () => {
   it('starts a mock exam once unlocked and opens it', async () => {
     const { calls } = mockApi(routes({ 'POST /api/subjects/1/mock': MOCK }));
     render(Page);
-    await userEvent.click(await screen.findByRole('button', { name: 'Bosskampf' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Fragen-Test' }));
     await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/mock/12'));
     expect(calls.at(-1)).toMatchObject({ method: 'POST', path: '/api/subjects/1/mock' });
   });
@@ -89,8 +98,8 @@ describe('subject page', () => {
   it('keeps the mock exam locked below the threshold', async () => {
     mockApi(routes({}, subject({ unlocked: false, introduced_share: 0.5 })));
     render(Page);
-    expect(await screen.findByText(/Der Bosskampf öffnet bei 80 % eingeführter Kapitel \(jetzt 50 %\)/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Bosskampf/ })).not.toBeInTheDocument();
+    expect(await screen.findByText(/Der Fragen-Test öffnet bei 80 % eingeführter Kapitel \(jetzt 50 %\)/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Fragen-Test/ })).not.toBeInTheDocument();
   });
 
   const OPEN = { id: 12, started_at: '2026-11-24T19:00:00Z', deadline: '2026-11-24T20:30:00Z', finished_at: null, score: null, passed: null };
@@ -98,7 +107,7 @@ describe('subject page', () => {
   it('links straight to an open mock exam', async () => {
     const { calls } = mockApi(routes({ 'GET /api/subjects/1/mocks': [OPEN], 'GET /api/mock/12': MOCK }));
     render(Page);
-    expect(await screen.findByRole('link', { name: 'Bosskampf fortsetzen' })).toHaveAttribute('href', '/mock/12');
+    expect(await screen.findByRole('link', { name: 'Fragen-Test fortsetzen' })).toHaveAttribute('href', '/mock/12');
     expect(calls.some((c) => c.method === 'POST')).toBe(false);
   });
 
@@ -114,7 +123,7 @@ describe('subject page', () => {
     mockApi(routes({ 'GET /api/subjects/1/mocks': [OPEN], 'GET /api/mock/12': { ...MOCK, expired: true } }));
     render(Page);
     expect(await screen.findByRole('link', { name: 'Abgelaufen – Auswertung abschließen' })).toHaveAttribute('href', '/mock/12');
-    expect(screen.queryByText('Bosskampf fortsetzen')).not.toBeInTheDocument();
+    expect(screen.queryByText('Fragen-Test fortsetzen')).not.toBeInTheDocument();
   });
 
   it('shows the server reason when a mock exam cannot start', async () => {
@@ -127,7 +136,7 @@ describe('subject page', () => {
       })
     );
     render(Page);
-    await userEvent.click(await screen.findByRole('button', { name: 'Bosskampf' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Fragen-Test' }));
     expect(await screen.findByText('Für dieses Fach gibt es noch keine Fragen.')).toBeInTheDocument();
     expect(nav.goto).not.toHaveBeenCalled();
   });
@@ -139,7 +148,7 @@ describe('subject page', () => {
     ];
     mockApi(routes({ 'GET /api/subjects/1/mocks': past }));
     render(Page);
-    const history = await screen.findByRole('region', { name: 'Bosskämpfe' });
+    const history = await screen.findByRole('region', { name: 'Fragen-Tests' });
     const rows = within(history).getAllByRole('listitem');
     expect(within(rows[0]).getByRole('link')).toHaveAttribute('href', '/mock/9');
     expect(within(rows[0]).getByText('64 %')).toBeInTheDocument();

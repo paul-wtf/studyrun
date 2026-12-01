@@ -13,8 +13,8 @@ describe('SubjectSettings', () => {
     const { calls } = mockApi({ 'PATCH /api/subjects/1': subject() });
     render(SubjectSettings, { subject: subject(), onchange });
     await fireEvent.input(screen.getByLabelText('Nicht vor'), { target: { value: '2027-02-01' } });
-    await userEvent.clear(screen.getByLabelText('Bestehensgrenze Bosskampf (%)'));
-    await userEvent.type(screen.getByLabelText('Bestehensgrenze Bosskampf (%)'), '60');
+    await userEvent.clear(screen.getByLabelText('Bestehensgrenze (%)'));
+    await userEvent.type(screen.getByLabelText('Bestehensgrenze (%)'), '60');
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }));
     await vi.waitFor(() => expect(onchange).toHaveBeenCalled());
     expect(calls[0]).toMatchObject({ method: 'PATCH', path: '/api/subjects/1', body: { not_before: '2027-02-01', pass_mark: 60 } });
