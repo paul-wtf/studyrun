@@ -470,7 +470,7 @@ async def submit_exam_answer(
     settings: AppSettings,
     now: Now,
 ) -> AnswerCreatedOut:
-    exam = await _get_exam(session, exam_id, lock=True)
+    exam = await _get_exam(session, exam_id)
     if not any(entry["task_id"] == task_id for entry in exam.entries):
         raise HTTPException(404, "Diese Aufgabe gehört nicht zu dieser Probeklausur.")
     task, blueprint = await _task(session, task_id)
@@ -479,6 +479,9 @@ async def submit_exam_answer(
     text, lines, images = await _parse_answer(
         request, _spec(blueprint, task), task.payload, settings
     )
+    exam = await _get_exam(session, exam_id, lock=True)
+    if exam.finished_at is not None:
+        raise HTTPException(409, "Die Probeklausur ist bereits beendet.")
     late = now > exam.deadline + ANSWER_GRACE if images else now >= exam.deadline
     if late:
         raise HTTPException(409, "Zeit abgelaufen")
@@ -622,7 +625,9 @@ async def _exam_out(
 
 async def _get_exam(session: AsyncSession, exam_id: int, *, lock: bool = False) -> PracticeExam:
     stmt = select(PracticeExam).where(PracticeExam.id == exam_id)
-    exam = await session.scalar(stmt.with_for_update() if lock else stmt)
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    exam = await session.scalar(stmt)
     if exam is None:
         raise HTTPException(404, "Probeklausur nicht gefunden.")
     return exam
