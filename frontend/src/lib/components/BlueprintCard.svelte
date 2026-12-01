@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { api, ApiError, errorText, SessionExpiredError } from '#lib/api/client.ts';
-  import type { Blueprint, BlueprintTask, PracticeExam, PracticeExamSummary, PracticeTask } from '#lib/api/models.ts';
+  import type { Blueprint, BlueprintTask, PracticeExam, PracticeExamSummary, PracticeTask, StoppedVariant } from '#lib/api/models.ts';
   import { points, tryLater } from '#lib/format.ts';
   import { pollDelay } from '#lib/poll.ts';
 
@@ -23,6 +23,8 @@
   let taskErrors = $state<Record<string, string>>({});
   let starting = $state(false);
   let examError = $state('');
+  let restarting = $state(false);
+  let variantsError = $state('');
   let timer: ReturnType<typeof setTimeout> | undefined;
   let alive = true;
   let latest = 0;
@@ -105,6 +107,29 @@
     } finally {
       busy = false;
     }
+  }
+
+  async function retryVariants() {
+    restarting = true;
+    variantsError = '';
+    begin();
+    try {
+      show(await api.post<Blueprint>(`/api/subjects/${subjectId}/blueprint/variants/retry`));
+      announcement = 'Neue Aufgaben werden erzeugt.';
+    } catch (e) {
+      if (e instanceof SessionExpiredError) return;
+      variantsError = errorText(e);
+      schedule();
+    } finally {
+      restarting = false;
+    }
+  }
+
+  function variantName(stopped: StoppedVariant) {
+    const task = blueprint?.tasks.find((t) => t.key === stopped.task_key);
+    if (!task) return stopped.task_key;
+    const alternative = task.alternatives.find((a) => a.key === stopped.alternative);
+    return task.alternatives.length > 1 && alternative ? `${task.title} · ${alternative.title}` : task.title;
   }
 
   async function practise(task: BlueprintTask) {
@@ -220,6 +245,24 @@
           </li>
         {/each}
       </ul>
+      {#if blueprint.stopped_variants.length}
+        <div class="stopped stack" role="group" aria-labelledby="stopped-title">
+          <p id="stopped-title" class="status">Neue Varianten angehalten</p>
+          <p class="muted">Für diese Aufgaben ließen sich dreimal hintereinander keine neuen Varianten schreiben:</p>
+          <ul>
+            {#each blueprint.stopped_variants as stopped (`${stopped.task_key}/${stopped.alternative}`)}
+              <li>
+                <strong>{variantName(stopped)}</strong>
+                {#if stopped.error}<span class="error">{stopped.error}</span>{/if}
+              </li>
+            {/each}
+          </ul>
+          <button type="button" class="block" disabled={restarting} onclick={retryVariants}>
+            {restarting ? 'Wird gestartet …' : 'Neue Aufgaben erneut erzeugen'}
+          </button>
+          {#if variantsError}<p class="error" role="alert">{variantsError}</p>{/if}
+        </div>
+      {/if}
       <div class="exam stack">
         {#if openExamId !== null}
           <a class="btn block" href="/exam/{openExamId}">Weiter zur Probeklausur</a>
@@ -252,6 +295,9 @@
   .what { display: flex; flex-direction: column; gap: 0.1rem; flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
   .task button { min-height: 44px; padding: 0.4rem 1rem; }
   .tasks .error { margin-top: 0.4rem; }
-  .exam { border-top: 1px solid var(--surface0); padding-top: 0.75rem; }
+  .exam, .stopped { border-top: 1px solid var(--surface0); padding-top: 0.75rem; }
+  .stopped ul { margin: 0; padding-left: 1.2rem; display: grid; gap: 0.4rem; }
+  .stopped li { overflow-wrap: anywhere; }
+  .stopped li span { display: block; }
   details > p { margin: 0 0 0.75rem; }
 </style>

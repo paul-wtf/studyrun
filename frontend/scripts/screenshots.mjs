@@ -503,6 +503,16 @@ const SCENARIOS = [
     name: 'subject-blueprint-ready', path: '/subjects/1', blueprint: blueprint({ estimated_criteria: true }), ready: 'text=Aufgabe üben',
     act: (page) => page.getByRole('region', { name: 'Musterklausur' }).scrollIntoViewIfNeeded(), wait: 'text=Aufgabe üben'
   },
+  {
+    name: 'subject-blueprint-stopped', path: '/subjects/1', ready: 'text=Neue Aufgaben erneut erzeugen',
+    blueprint: blueprint({
+      stopped_variants: [
+        { task_key: 'c', alternative: 'c2', error: 'Die Aufgabe ließ sich nicht schreiben: Die Antwort des Modells war unvollständig.' },
+        { task_key: 'b', alternative: 'b', error: 'Claude war über zwei Stunden lang ausgelastet. Versuch es später noch einmal.' }
+      ]
+    }),
+    act: (page) => page.getByRole('button', { name: 'Neue Aufgaben erneut erzeugen' }).scrollIntoViewIfNeeded(), wait: 'text=Neue Varianten angehalten'
+  },
   { name: 'practice-written', path: '/practice/7', task: examTask(), wait: 'text=Abgeben' },
   {
     name: 'practice-photos', path: '/practice/7', task: examTask(), ready: 'textarea',

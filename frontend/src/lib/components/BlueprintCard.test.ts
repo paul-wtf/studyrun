@@ -245,6 +245,46 @@ describe('BlueprintCard', () => {
     expect(screen.queryByText(/Lösungshinweis/)).not.toBeInTheDocument();
   });
 
+  it('shows the variants that stopped after failing and starts them again', async () => {
+    const stopped = blueprint({
+      stopped_variants: [
+        { task_key: 'b', alternative: 'b2', error: 'Die Aufgabe ließ sich nicht schreiben: Das Material fehlt.' },
+        { task_key: 'a', alternative: 'a', error: null }
+      ]
+    });
+    const { calls } = mockApi({
+      'GET /api/subjects/1/blueprint': stopped,
+      'POST /api/subjects/1/blueprint/variants/retry': () => json(202, blueprint())
+    });
+    const { container } = render(BlueprintCard, { subjectId: 1 });
+    const box = await screen.findByRole('group', { name: 'Neue Varianten angehalten' });
+    const items = within(box).getAllByRole('listitem');
+    expect(items[0]).toHaveTextContent('Bericht oder Stellungnahme · Stellungnahme');
+    expect(items[0]).toHaveTextContent('Die Aufgabe ließ sich nicht schreiben: Das Material fehlt.');
+    expect(items[1]).toHaveTextContent('Fehlertext');
+    await userEvent.click(within(box).getByRole('button', { name: 'Neue Aufgaben erneut erzeugen' }));
+    await vi.waitFor(() => expect(screen.queryByRole('group', { name: 'Neue Varianten angehalten' })).not.toBeInTheDocument());
+    expect(container.querySelector('[aria-live="polite"]')).toHaveTextContent('Neue Aufgaben werden erzeugt.');
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual(['/api/subjects/1/blueprint/variants/retry']);
+  });
+
+  it('shows why the stopped variants cannot start again', async () => {
+    mockApi({
+      'GET /api/subjects/1/blueprint': blueprint({ stopped_variants: [{ task_key: 'a', alternative: 'a', error: 'Kaputt.' }] }),
+      'POST /api/subjects/1/blueprint/variants/retry': () => json(409, { detail: 'Keine Variante wartet auf einen neuen Versuch.' })
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    await userEvent.click(await screen.findByRole('button', { name: 'Neue Aufgaben erneut erzeugen' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Keine Variante wartet auf einen neuen Versuch.');
+  });
+
+  it('offers no restart while every variant is fine', async () => {
+    mockApi({ 'GET /api/subjects/1/blueprint': blueprint() });
+    render(BlueprintCard, { subjectId: 1 });
+    await screen.findByText('Fehlertext');
+    expect(screen.queryByRole('button', { name: 'Neue Aufgaben erneut erzeugen' })).not.toBeInTheDocument();
+  });
+
   it('replaces a ready blueprint with a new upload', async () => {
     mockApi({
       'GET /api/subjects/1/blueprint': blueprint(),

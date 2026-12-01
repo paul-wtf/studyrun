@@ -57,6 +57,7 @@ export type GivenAnswer = S['GivenAnswerOut'];
 export type SelfRating = S['SelfRateIn']['rating'];
 export type Blueprint = S['BlueprintOut'];
 export type BlueprintTask = S['BlueprintTaskOut'];
+export type StoppedVariant = S['StoppedVariantOut'];
 export type PracticeTask = S['PracticeTaskOut'];
 export type ExamTaskKind = PracticeTask['kind'];
 export type ExamAnswer = S['AnswerOut'];
