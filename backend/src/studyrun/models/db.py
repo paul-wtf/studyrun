@@ -363,6 +363,7 @@ class ExamBlueprint(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     replaced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    practice_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ExamTask(Base):

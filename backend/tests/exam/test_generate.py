@@ -1,3 +1,4 @@
+import random
 from datetime import datetime, timedelta
 from decimal import Decimal
 
@@ -18,10 +19,13 @@ from studyrun.exam.extract import WAITING_FOR_BUDGET, task_payload
 from studyrun.exam.generate import (
     GENERATION_FAILED,
     WAITING_FOR_API,
+    StoppedVariant,
     generate_task,
     generating_tasks,
     refill_stock,
+    stopped_variants,
 )
+from studyrun.exam.practice import start_practice_exam
 from studyrun.exam.schemas import (
     BlueprintTask,
     Variant,
@@ -70,7 +74,7 @@ async def test_refill_queues_one_variant_per_task_and_alternative(db_session):
     subject = await make_subject(db_session, "Deutsch")
     row = await make_ready_blueprint(db_session, subject)
 
-    await refill_stock(db_session, NOW)
+    await refill_stock(db_session, NOW, {subject.id})
 
     generating = ExamTaskStatus.generating
     assert await _generated(db_session) == [
@@ -91,7 +95,7 @@ async def test_refill_counts_unused_stock_and_running_generation(db_session):
     await _generating(db_session, row, "b", "b1")
     await make_generated(db_session, row, "b", "b2", handed_out_at=NOW)
 
-    await refill_stock(db_session, NOW)
+    await refill_stock(db_session, NOW, {subject.id})
 
     assert [g[1:3] for g in await _generated(db_session)] == [
         ("a", "a1"),
@@ -109,7 +113,7 @@ async def test_refill_skips_blueprints_that_are_not_ready_or_replaced(db_session
     stale = await _generating(db_session, old, "a", "a1")
     kept = await make_generated(db_session, old, "b", "b1")
 
-    await refill_stock(db_session, NOW)
+    await refill_stock(db_session, NOW, {first.id, second.id, third.id})
 
     assert await _generated(db_session) == [(old.id, "b", "b1", ExamTaskStatus.ready)]
     assert await db_session.get(ExamTask, stale.id) is None
@@ -132,42 +136,63 @@ async def test_a_failed_variant_is_retried_after_an_hour(db_session):
             failed_at=failed_at,
         )
 
-    await refill_stock(db_session, NOW + timedelta(minutes=30))
+    await refill_stock(db_session, NOW + timedelta(minutes=30), {subject.id})
 
     new = [g[1:] for g in await _generated(db_session) if g[3] == ExamTaskStatus.generating]
     assert new == [("b", "b2", ExamTaskStatus.generating)]
 
-    await refill_stock(db_session, NOW + timedelta(hours=1, minutes=1))
+    await refill_stock(db_session, NOW + timedelta(hours=1, minutes=1), {subject.id})
 
     new = [g[1:3] for g in await _generated(db_session) if g[3] == ExamTaskStatus.generating]
     assert new == [("b", "b2"), ("a", "a1"), ("b", "b1")]
 
 
-async def test_three_failures_in_a_day_stop_the_retries(db_session):
+async def _fail_variant(session, row, key: str, alternative: str, hours_ago: int) -> ExamTask:
+    return await make_generated(
+        session,
+        row,
+        key,
+        alternative,
+        status=ExamTaskStatus.failed,
+        created_at=NOW - timedelta(hours=hours_ago + 1),
+        failed_at=NOW - timedelta(hours=hours_ago),
+        error="Zu wenig Material.",
+    )
+
+
+async def test_three_failures_in_a_row_stop_the_retries(db_session):
     subject = await make_subject(db_session, "Deutsch")
     row = await make_ready_blueprint(db_session, subject)
-    for hours in (20, 10, 3):
-        await make_generated(
-            db_session,
-            row,
-            "a",
-            "a1",
-            status=ExamTaskStatus.failed,
-            created_at=NOW - timedelta(hours=30),
-            failed_at=NOW - timedelta(hours=hours),
-        )
+    for hours in (100, 50, 3):
+        await _fail_variant(db_session, row, "a", "a1", hours)
+    await _fail_variant(db_session, row, "b", "b1", 100)
+    await make_generated(db_session, row, "b", "b1", handed_out_at=NOW - timedelta(hours=60))
+    for hours in (50, 3):
+        await _fail_variant(db_session, row, "b", "b1", hours)
 
-    await refill_stock(db_session, NOW)
+    for later in (timedelta(hours=5), timedelta(days=30)):
+        await refill_stock(db_session, NOW + later, {subject.id})
 
-    assert ("a", "a1") not in [
-        g[1:3] for g in await _generated(db_session) if g[3] == ExamTaskStatus.generating
+    generating = [g[1:3] for g in await _generated(db_session) if g[3] == ExamTaskStatus.generating]
+    assert ("a", "a1") not in generating
+    assert ("b", "b1") in generating
+    assert await stopped_variants(db_session, row.id) == [
+        StoppedVariant("a", "a1", "Zu wenig Material.")
     ]
 
-    await refill_stock(db_session, NOW + timedelta(hours=5))
 
-    assert ("a", "a1") in [
-        g[1:3] for g in await _generated(db_session) if g[3] == ExamTaskStatus.generating
-    ]
+async def test_refill_serves_only_subjects_someone_practises(db_session):
+    names = ("Plan", "Klausur", "Gefragt", "Vergessen", "Ruhend")
+    subjects = [await make_subject(db_session, name) for name in names]
+    rows = [await make_ready_blueprint(db_session, subject) for subject in subjects]
+    await start_practice_exam(db_session, subjects[1], rows[1], random.Random(1), NOW)
+    rows[2].practice_requested_at = NOW - timedelta(days=14)
+    rows[3].practice_requested_at = NOW - timedelta(days=14, minutes=1)
+
+    await refill_stock(db_session, NOW, {subjects[0].id})
+
+    served = {g[0] for g in await _generated(db_session)}
+    assert served == {rows[0].id, rows[1].id, rows[2].id}
 
 
 async def test_generation_writes_an_original_variant_from_the_blueprint(db_session):

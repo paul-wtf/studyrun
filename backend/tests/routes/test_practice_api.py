@@ -123,6 +123,33 @@ async def test_practice_errors_are_german(api, clock, db_session, ready):
     assert (empty.status_code, empty.json()["detail"]) == (409, STOCK_PENDING)
 
 
+async def test_asking_for_practice_marks_the_blueprint_as_wanted_even_without_stock(
+    api, clock, db_session, ready, monkeypatch
+):
+    client, _ = api
+    subject, row = ready
+    for key in ("a", "b"):
+        await make_answer(db_session, await sample(db_session, row, key), text="x")
+    first = (await client.post(f"/api/subjects/{subject.id}/practice-exams")).json()
+    await client.post(f"/api/practice-exams/{first['id']}/finish")
+    committed = []
+    real_commit = db_session.commit
+
+    async def commit():
+        committed.append(row.practice_requested_at)
+        await real_commit()
+
+    monkeypatch.setattr(db_session, "commit", commit)
+
+    clock.now = NOW + timedelta(minutes=5)
+    task = await client.post(f"/api/subjects/{subject.id}/practice/a")
+    clock.now = NOW + timedelta(minutes=9)
+    exam = await client.post(f"/api/subjects/{subject.id}/practice-exams")
+
+    assert (task.status_code, exam.status_code) == (409, 409)
+    assert committed == [NOW + timedelta(minutes=5), NOW + timedelta(minutes=9)]
+
+
 async def test_a_typed_answer_is_queued_for_grading(api, clock, db_session, ready):
     client, _ = api
     _, row = ready

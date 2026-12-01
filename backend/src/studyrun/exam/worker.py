@@ -22,6 +22,7 @@ from studyrun.exam.grade import (
     recover_grading,
     settle_exam,
 )
+from studyrun.exam.practice import recommendable_subjects
 from studyrun.models.db import ExamAnswer, ExamAnswerStatus
 
 log = logging.getLogger(__name__)
@@ -59,7 +60,7 @@ async def build_tick(factory: Factory, llm: LLM, settings: Settings, clock: Cloc
         await _extract(factory, llm, blueprint_id, clock())
     async with factory() as session:
         now = clock()
-        await refill_stock(session, now)
+        await refill_stock(session, now, await recommendable_subjects(session, settings, now))
         await session.commit()
         tasks = await generating_tasks(session, local_day_bounds(now, settings.timezone)[0], now)
     for task_id in tasks:

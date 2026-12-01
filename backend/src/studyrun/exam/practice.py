@@ -5,9 +5,10 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import ColumnElement, and_, exists, select
+from sqlalchemy import ColumnElement, and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from studyrun.config import Settings
 from studyrun.exam.generate import blueprint_task
 from studyrun.exam.grade import empty_result, settle_exam
 from studyrun.exam.schemas import TaskKind, stored_task
@@ -22,6 +23,7 @@ from studyrun.models.db import (
     PracticeExam,
     Subject,
 )
+from studyrun.planning import current_plan
 from studyrun.planning.planner import Plan
 
 STOCK_PENDING = (
@@ -234,6 +236,15 @@ async def finish_practice_exam(session: AsyncSession, exam: PracticeExam, now: d
         )
     await session.flush()
     await settle_exam(session, exam.id)
+
+
+async def recommendable_subjects(
+    session: AsyncSession, settings: Settings, now: datetime
+) -> dict[int, date | None]:
+    if not await session.scalar(select(func.count()).select_from(Subject)):
+        return {}
+    current = await current_plan(session, settings, now)
+    return eligible_subjects(current.plan, current.today)
 
 
 def eligible_subjects(plan: Plan, today: date) -> dict[int, date | None]:

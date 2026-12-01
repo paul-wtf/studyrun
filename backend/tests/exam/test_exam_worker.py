@@ -1,6 +1,6 @@
 import asyncio
 import random
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from blueprints import (
@@ -53,6 +53,23 @@ NOW = datetime.fromisoformat("2026-12-01T12:00:00+01:00")
 @pytest.fixture
 def factory(db_session):
     return async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+
+
+async def test_build_tick_leaves_the_stock_of_unpractised_subjects_alone(db_session, factory):
+    planned = await make_subject(db_session, "Deutsch", sitting=date(2027, 1, 10))
+    idle = await make_subject(db_session, "Recht", sitting=date(2027, 9, 10))
+    wanted = await make_ready_blueprint(db_session, planned)
+    await make_ready_blueprint(db_session, idle)
+    specs = {t["key"]: stored_task(t) for t in wanted.tasks}
+    llm = FakeLLM([variant(specs["a"], "a1"), variant(specs["b"], "b1"), variant(specs["b"], "b2")])
+
+    await build_tick(factory, llm, Settings(), lambda: NOW)
+
+    served = await db_session.scalars(
+        select(ExamTask.blueprint_id).where(ExamTask.source == ExamTaskSource.generated)
+    )
+    assert set(served) == {wanted.id}
+    assert llm.responses == []
 
 
 async def _status(session, row: ExamBlueprint) -> BlueprintStatus:
@@ -156,7 +173,7 @@ async def test_a_failing_tick_does_not_end_the_loop(monkeypatch, factory, caplog
 
 async def test_build_tick_fills_the_stock_of_ready_blueprints(db_session, factory):
     subject = await make_subject(db_session, "Deutsch")
-    row = await make_ready_blueprint(db_session, subject)
+    row = await make_ready_blueprint(db_session, subject, practice_requested_at=NOW)
     specs = {t["key"]: stored_task(t) for t in row.tasks}
     llm = FakeLLM([variant(specs["a"], "a1"), variant(specs["b"], "b1"), variant(specs["b"], "b2")])
 
@@ -282,7 +299,7 @@ class _TransactionLLM(FakeLLM):
 
 async def test_no_transaction_stays_open_during_a_model_call(db_session, factory):
     subject = await make_subject(db_session, "Deutsch")
-    row = await make_ready_blueprint(db_session, subject)
+    row = await make_ready_blueprint(db_session, subject, practice_requested_at=NOW)
     specs = {t["key"]: stored_task(t) for t in row.tasks}
     await make_answer(db_session, await sample(db_session, row, "a"), lines=["x", "y"])
     await make_answer(db_session, await sample(db_session, row, "b"), text="Bericht")

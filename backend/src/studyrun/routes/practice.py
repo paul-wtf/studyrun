@@ -19,8 +19,8 @@ from studyrun.exam.grade import settle_exam
 from studyrun.exam.practice import (
     ANSWER_GRACE,
     Unavailable,
-    eligible_subjects,
     finish_practice_exam,
+    recommendable_subjects,
     recommendations,
     start_practice_exam,
     task_to_practise,
@@ -36,9 +36,7 @@ from studyrun.models.db import (
     ExamTaskSource,
     ExamTaskStatus,
     PracticeExam,
-    Subject,
 )
-from studyrun.planning import current_plan
 from studyrun.routes.exam import AlternativeOut, _current
 from studyrun.routes.modules import Session
 from studyrun.routes.runs import AppSettings, Now
@@ -302,9 +300,11 @@ async def practise_task(
     blueprint = await _ready_blueprint(session, subject_id)
     if blueprint_task(blueprint, task_key) is None:
         raise HTTPException(404, "Diese Aufgabe gibt es in der Musterklausur nicht.")
+    blueprint.practice_requested_at = now
     try:
         task = await task_to_practise(session, blueprint, task_key, _rng(now), now)
     except Unavailable as exc:
+        await session.commit()
         raise HTTPException(409, exc.message_de) from None
     return _task_out(task, blueprint, settings)
 
@@ -648,12 +648,14 @@ async def start_exam(
         running = None
     if running is not None:
         raise HTTPException(409, EXAM_OPEN)
+    blueprint.practice_requested_at = now
     try:
         async with session.begin_nested():
             exam = await start_practice_exam(session, subject, blueprint, _rng(now), now)
     except IntegrityError:
         raise HTTPException(409, EXAM_OPEN) from None
     except Unavailable as exc:
+        await session.commit()
         raise HTTPException(409, exc.message_de) from None
     return await _exam_out(session, exam, settings, now)
 
@@ -698,8 +700,5 @@ async def list_exams(subject_id: int, session: Session) -> list[PracticeExamSumm
 
 @router.get("/practice/next")
 async def practice_next(session: Session, settings: AppSettings, now: Now) -> list[PracticeNextOut]:
-    if not await session.scalar(select(func.count()).select_from(Subject)):
-        return []
-    current = await current_plan(session, settings, now)
-    picks = await recommendations(session, eligible_subjects(current.plan, current.today))
+    picks = await recommendations(session, await recommendable_subjects(session, settings, now))
     return [PracticeNextOut.model_validate(pick, from_attributes=True) for pick in picks]

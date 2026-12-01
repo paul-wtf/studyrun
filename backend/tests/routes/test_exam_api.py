@@ -1,15 +1,23 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from content.pdfs import build_pdf
-from exam.blueprints import blueprint, make_blueprint
+from exam.blueprints import blueprint, make_blueprint, make_generated, make_ready_blueprint
 from sqlalchemy import select
 from sqlalchemy.orm import undefer
 from study.helpers import make_subject
 
-from studyrun.deps import get_settings
+from studyrun.deps import get_now, get_settings
 from studyrun.exam.extract import WAITING_FOR_BUDGET
-from studyrun.models.db import BlueprintStatus, ExamBlueprint, ExamTask, ExamTaskSource
+from studyrun.models.db import (
+    BlueprintStatus,
+    ExamBlueprint,
+    ExamTask,
+    ExamTaskSource,
+    ExamTaskStatus,
+)
 from studyrun.routes import exam as exam_routes
+
+NOW = datetime(2026, 12, 1, 11, 0, tzinfo=UTC)
 
 
 def _files(exam: bytes | None = None, guide: bytes | None = None) -> dict:
@@ -46,6 +54,7 @@ async def test_upload_stores_both_documents_and_waits_for_extraction(api, db_ses
         "total_points": None,
         "estimated_criteria": False,
         "tasks": [],
+        "stopped_variants": [],
     }
     row = await _current(db_session, subject.id)
     assert (row.exam_pdf, row.guide_pdf) == (exam, guide)
@@ -183,6 +192,7 @@ async def test_a_ready_blueprint_lists_tasks_without_their_material(api, db_sess
                 ],
             },
         ],
+        "stopped_variants": [],
     }
 
 
@@ -277,3 +287,38 @@ async def test_retry_needs_a_failed_blueprint(api, db_session):
     assert missing.status_code == 404
     assert pending.status_code == 409
     assert pending.json()["detail"] == "Nur eine fehlgeschlagene Auswertung lässt sich wiederholen."
+
+
+async def test_variants_that_failed_three_times_wait_for_a_manual_retry(api, db_session):
+    client, app = api
+    app.dependency_overrides[get_now] = lambda: NOW
+    subject = await make_subject(db_session, "Deutsch")
+    row = await make_ready_blueprint(db_session, subject)
+    for error in ("Erster Fehler.", "Zweiter Fehler.", "Dritter Fehler."):
+        await make_generated(
+            db_session, row, "b", "b2", status=ExamTaskStatus.failed, error=error, failed_at=NOW
+        )
+    await make_generated(
+        db_session, row, "a", "a1", status=ExamTaskStatus.failed, error="Einmal.", failed_at=NOW
+    )
+    url = f"/api/subjects/{subject.id}/blueprint/variants/retry"
+
+    shown = (await client.get(f"/api/subjects/{subject.id}/blueprint")).json()
+    retried = await client.post(url)
+    again = await client.post(url)
+
+    assert shown["stopped_variants"] == [
+        {"task_key": "b", "alternative": "b2", "error": "Dritter Fehler."}
+    ]
+    assert retried.status_code == 202
+    assert retried.json()["stopped_variants"] == []
+    failed = await db_session.scalars(
+        select(ExamTask).where(ExamTask.status == ExamTaskStatus.failed)
+    )
+    assert failed.all() == []
+    await db_session.refresh(row)
+    assert row.practice_requested_at == NOW
+    assert (again.status_code, again.json()["detail"]) == (
+        409,
+        "Keine Variante wartet auf einen neuen Versuch.",
+    )

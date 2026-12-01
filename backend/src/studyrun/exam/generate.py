@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from studyrun.ai.budget import BudgetExceeded
@@ -30,6 +32,7 @@ from studyrun.models.db import (
     ExamTaskStatus,
     Feature,
     Module,
+    PracticeExam,
 )
 
 log = logging.getLogger(__name__)
@@ -38,7 +41,8 @@ GENERATION_FAILED = "Unerwarteter Fehler beim Schreiben der neuen Variante."
 WAITING_FOR_API = "Claude ist gerade ausgelastet, die neue Variante wird gleich geschrieben."
 
 RETRY_AFTER = timedelta(hours=1)
-MAX_FAILURES_PER_DAY = 3
+MAX_FAILURES_IN_A_ROW = 3
+RECENT_REQUEST = timedelta(days=14)
 EARLIER_SHOWN = 5
 EARLIER_CHARS = 600
 # Roughly 15k tokens of chapter summaries: enough to set the topics of a variant without
@@ -55,6 +59,15 @@ def blueprint_task(blueprint: ExamBlueprint, task_key: str) -> BlueprintTask | N
     return None
 
 
+def _failures_in_a_row(rows: list[ExamTask]) -> list[ExamTask]:
+    failures: list[ExamTask] = []
+    for row in sorted(rows, key=lambda r: r.id, reverse=True):
+        if row.status != ExamTaskStatus.failed:
+            break
+        failures.append(row)
+    return failures
+
+
 def _needs_variant(rows: list[ExamTask], now: datetime) -> bool:
     if any(
         r.status == ExamTaskStatus.generating
@@ -62,19 +75,55 @@ def _needs_variant(rows: list[ExamTask], now: datetime) -> bool:
         for r in rows
     ):
         return False
-    failures = [
-        r.failed_at
-        for r in rows
-        if r.status == ExamTaskStatus.failed
-        and r.failed_at is not None
-        and r.failed_at > now - timedelta(days=1)
-    ]
-    if len(failures) >= MAX_FAILURES_PER_DAY:
+    failures = _failures_in_a_row(rows)
+    if len(failures) >= MAX_FAILURES_IN_A_ROW:
         return False
-    return not failures or max(failures) <= now - RETRY_AFTER
+    last = max((r.failed_at for r in failures if r.failed_at is not None), default=None)
+    return last is None or last <= now - RETRY_AFTER
 
 
-async def refill_stock(session: AsyncSession, now: datetime) -> None:
+@dataclass(frozen=True)
+class StoppedVariant:
+    task_key: str
+    alternative: str
+    error: str | None
+
+
+async def _generated_rows(
+    session: AsyncSession, blueprint_id: int
+) -> dict[tuple[str, str], list[ExamTask]]:
+    existing: dict[tuple[str, str], list[ExamTask]] = defaultdict(list)
+    for row in await session.scalars(
+        select(ExamTask).where(ExamTask.blueprint_id == blueprint_id, _GENERATED)
+    ):
+        existing[(row.task_key, row.alternative)].append(row)
+    return existing
+
+
+async def stopped_variants(session: AsyncSession, blueprint_id: int) -> list[StoppedVariant]:
+    stopped = []
+    existing = await _generated_rows(session, blueprint_id)
+    for (task_key, alternative), rows in sorted(existing.items()):
+        failures = _failures_in_a_row(rows)
+        if len(failures) >= MAX_FAILURES_IN_A_ROW:
+            stopped.append(StoppedVariant(task_key, alternative, failures[0].error))
+    return stopped
+
+
+async def retry_stopped_variants(session: AsyncSession, blueprint_id: int) -> bool:
+    if not await stopped_variants(session, blueprint_id):
+        return False
+    await session.execute(
+        delete(ExamTask).where(
+            ExamTask.blueprint_id == blueprint_id,
+            _GENERATED,
+            ExamTask.status == ExamTaskStatus.failed,
+        )
+    )
+    return True
+
+
+async def refill_stock(session: AsyncSession, now: datetime, eligible: Collection[int]) -> None:
     await session.execute(
         delete(ExamTask).where(
             _GENERATED,
@@ -84,17 +133,24 @@ async def refill_stock(session: AsyncSession, now: datetime) -> None:
             ),
         )
     )
+    open_exam = exists().where(
+        PracticeExam.blueprint_id == ExamBlueprint.id, PracticeExam.finished_at.is_(None)
+    )
     blueprints = await session.scalars(
         select(ExamBlueprint)
-        .where(ExamBlueprint.status == BlueprintStatus.ready, ExamBlueprint.replaced_at.is_(None))
+        .where(
+            ExamBlueprint.status == BlueprintStatus.ready,
+            ExamBlueprint.replaced_at.is_(None),
+            or_(
+                ExamBlueprint.subject_id.in_(eligible),
+                ExamBlueprint.practice_requested_at >= now - RECENT_REQUEST,
+                open_exam,
+            ),
+        )
         .order_by(ExamBlueprint.id)
     )
     for blueprint in blueprints.all():
-        existing: dict[tuple[str, str], list[ExamTask]] = defaultdict(list)
-        for row in await session.scalars(
-            select(ExamTask).where(ExamTask.blueprint_id == blueprint.id, _GENERATED)
-        ):
-            existing[(row.task_key, row.alternative)].append(row)
+        existing = await _generated_rows(session, blueprint.id)
         for task in blueprint.tasks:
             for alternative in task["alternatives"]:
                 if _needs_variant(existing[(task["key"], alternative["key"])], now):

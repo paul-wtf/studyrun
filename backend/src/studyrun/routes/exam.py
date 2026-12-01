@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated
 
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from studyrun.config import Settings
 from studyrun.content.pdf import BookletError, page_count
+from studyrun.exam.generate import StoppedVariant, retry_stopped_variants, stopped_variants
 from studyrun.exam.schemas import TaskKind
 from studyrun.models.db import BlueprintStatus, ExamBlueprint
 from studyrun.routes.booklets import _read_limited
@@ -37,6 +39,12 @@ class BlueprintTaskOut(BaseModel):
     alternatives: list[AlternativeOut]
 
 
+class StoppedVariantOut(BaseModel):
+    task_key: str
+    alternative: str
+    error: str | None
+
+
 class BlueprintOut(BaseModel):
     status: BlueprintStatus
     error: str | None
@@ -45,9 +53,10 @@ class BlueprintOut(BaseModel):
     total_points: float | None
     estimated_criteria: bool
     tasks: list[BlueprintTaskOut]
+    stopped_variants: list[StoppedVariantOut]
 
 
-def _out(row: ExamBlueprint) -> BlueprintOut:
+def _out(row: ExamBlueprint, stopped: Sequence[StoppedVariant] = ()) -> BlueprintOut:
     return BlueprintOut(
         status=row.status,
         error=row.error,
@@ -56,6 +65,10 @@ def _out(row: ExamBlueprint) -> BlueprintOut:
         total_points=None if row.total_points is None else float(row.total_points),
         estimated_criteria=row.estimated_criteria,
         tasks=[BlueprintTaskOut.model_validate(task) for task in row.tasks],
+        stopped_variants=[
+            StoppedVariantOut(task_key=s.task_key, alternative=s.alternative, error=s.error)
+            for s in stopped
+        ],
     )
 
 
@@ -132,7 +145,18 @@ async def upload_blueprint(
 
 @router.get("/subjects/{subject_id}/blueprint")
 async def get_blueprint(subject_id: int, session: Session) -> BlueprintOut:
-    return _out(await _current(session, subject_id))
+    row = await _current(session, subject_id)
+    return _out(row, await stopped_variants(session, row.id))
+
+
+@router.post("/subjects/{subject_id}/blueprint/variants/retry", status_code=202)
+async def retry_variants(subject_id: int, session: Session, now: Now) -> BlueprintOut:
+    row = await _current(session, subject_id)
+    if not await retry_stopped_variants(session, row.id):
+        raise HTTPException(409, "Keine Variante wartet auf einen neuen Versuch.")
+    row.practice_requested_at = now
+    await session.flush()
+    return _out(row, await stopped_variants(session, row.id))
 
 
 @router.post("/subjects/{subject_id}/blueprint/retry", status_code=202)

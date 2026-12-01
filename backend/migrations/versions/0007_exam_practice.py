@@ -48,6 +48,7 @@ def upgrade() -> None:
         ),
         _created_at(),
         sa.Column("replaced_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("practice_requested_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(["subject_id"], ["subjects.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
