@@ -95,6 +95,7 @@ class Subject(Base):
     sittings: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
     )
+    expected_booklets: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -276,6 +277,7 @@ class Preferences(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     study_minutes_per_week: Mapped[int] = mapped_column(Integer, nullable=False)
     study_days_per_week: Mapped[int] = mapped_column(Integer, nullable=False)
+    course_end: Mapped[date | None] = mapped_column(Date)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )

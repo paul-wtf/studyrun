@@ -11,6 +11,10 @@ const entry = (subject_id: number, extra: Partial<PlanEntry> = {}): PlanEntry =>
   feasible: true,
   study_from: null,
   study_until: null,
+  estimated: false,
+  effort_items: 100,
+  assumed_sitting: false,
+  has_items: true,
   ...extra
 });
 
@@ -27,6 +31,8 @@ const subject = (extra: Partial<Subject> = {}): Subject => ({
   attempts: [],
   introduced_share: 0,
   unlocked: false,
+  expected_booklets: null,
+  effective_expected_booklets: 3,
   ...extra
 });
 
@@ -42,6 +48,14 @@ describe('deadlinesSoon', () => {
       entry(5, { sitting: '2026-12-29', register_by: '2026-12-08', state: 'registered' })
     ];
     expect(deadlinesSoon(entries, TODAY).map((e) => e.subject_id)).toEqual([3, 1]);
+  });
+
+  it('leaves out the deadline of a sitting that is only assumed', () => {
+    const entries = [
+      entry(1, { sitting: '2026-12-29', register_by: '2026-12-08', assumed_sitting: true }),
+      entry(2, { sitting: '2026-12-29', register_by: '2026-12-08' })
+    ];
+    expect(deadlinesSoon(entries, TODAY).map((e) => e.subject_id)).toEqual([2]);
   });
 });
 
@@ -61,12 +75,27 @@ describe('nextExam', () => {
   });
 
   it('is undefined without coming sittings', () => {
-    expect(nextExam([entry(1, { state: 'no_material' })], TODAY)).toBeUndefined();
+    expect(nextExam([entry(1, { state: 'not_plannable' })], TODAY)).toBeUndefined();
   });
 });
 
 describe('focusSubject', () => {
-  const plan = (entries: PlanEntry[], order: number[]): Plan => ({ entries, order, conflicts: [], pace_per_day: 4 });
+  const plan = (entries: PlanEntry[], order: number[]): Plan => ({
+    entries,
+    order,
+    conflicts: [],
+    pace_per_day: 4,
+    fit: {
+      fits: true,
+      course_end: null,
+      missing: [],
+      late_attempts: [],
+      study_minutes_per_week: 360,
+      needed_minutes_per_week: null,
+      needed_pace_per_day: null,
+      uses_measured_pace: false
+    }
+  });
 
   it('is the first subject in study order with material left to learn', () => {
     const p = plan(
@@ -83,6 +112,26 @@ describe('focusSubject', () => {
   it('falls back to the first subject in order when everything is learned', () => {
     const p = plan([entry(1, { study_from: TODAY, study_until: TODAY }), entry(2)], [1]);
     expect(focusSubject(p)?.subject_id).toBe(1);
+  });
+
+  it('skips a subject without items so a run never stalls on an estimate', () => {
+    const p = plan(
+      [
+        entry(1, { study_from: TODAY, study_until: '2026-12-10', has_items: false, estimated: true }),
+        entry(2, { study_from: '2026-12-10', study_until: '2027-01-02' })
+      ],
+      [1, 2]
+    );
+    expect(focusSubject(p)?.subject_id).toBe(2);
+  });
+
+  it('skips a subject without items in the fallback too', () => {
+    const p = plan([entry(1, { has_items: false }), entry(2, { study_from: TODAY, study_until: TODAY })], [1, 2]);
+    expect(focusSubject(p)?.subject_id).toBe(2);
+  });
+
+  it('is undefined when no subject has items', () => {
+    expect(focusSubject(plan([entry(1, { has_items: false })], [1]))).toBeUndefined();
   });
 
   it('is undefined without a study order', () => {

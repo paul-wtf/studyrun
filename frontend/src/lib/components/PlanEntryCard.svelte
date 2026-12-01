@@ -74,8 +74,11 @@
   {:else if entry.state === 'open'}
     <p class="muted">Kein Termin vorgeschlagen.</p>
   {/if}
+  {#if entry.sitting && entry.assumed_sitting}
+    <p class="muted">voraussichtlicher Termin, noch nicht veröffentlicht</p>
+  {/if}
   {#if entry.register_by && entry.register_by >= today}
-    <p class="deadline">Anmelden bis {deDate(entry.register_by)}</p>
+    <p class="deadline">{entry.assumed_sitting ? 'Anmeldung voraussichtlich bis' : 'Anmelden bis'} {deDate(entry.register_by)}</p>
   {/if}
   {#if coming && entry.sitting && !entry.feasible}
     <p class="warn">Beim aktuellen Tempo wird es knapp.</p>
@@ -84,11 +87,20 @@
     <p class="muted">Lernzeit {deDate(entry.study_from)} bis {deDate(entry.study_until)}</p>
   {/if}
 
+  {#if entry.estimated && entry.state !== 'passed'}
+    <p class="muted">
+      <span class="estimate">geschätzt: {entry.effort_items.toLocaleString('de-DE')} Fragen</span>
+      {#if link}
+        Lade Hefte hoch oder trage die erwartete Anzahl bei „<a href="/subjects/{entry.subject_id}">Erwartete Hefte</a>“ ein.
+      {:else}
+        Lade Hefte hoch oder trage die erwartete Anzahl bei „Erwartete Hefte“ ein.
+      {/if}
+    </p>
+  {/if}
+
   {@render children?.()}
 
-  {#if entry.state === 'no_material'}
-    <p><a class="fix" href="/modules">Module zuordnen</a></p>
-  {:else if entry.state === 'not_plannable'}
+  {#if entry.state === 'not_plannable'}
     <p><a class="fix" href="/subjects#semester">Semesterstart eintragen</a></p>
   {:else if entry.state === 'sittings_pending'}
     <p class="muted">Sobald neue Termine importiert sind, wird das Fach eingeplant.</p>
@@ -105,7 +117,7 @@
     </div>
   {:else if coming && !choosing}
     <div class="actions">
-      {#if entry.state !== 'registered' && entry.sitting}
+      {#if entry.state !== 'registered' && entry.sitting && !entry.assumed_sitting}
         <button type="button" class="primary" disabled={busy} onclick={() => entry.sitting && book(entry.sitting, 'registered')}>Angemeldet</button>
       {/if}
       {#if choices.length}
@@ -144,10 +156,11 @@
   h2 a { color: var(--text); text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; }
   h2 a:hover { color: var(--accent-text); }
   .state-registered, .state-passed { background: var(--success-soft); }
-  .state-needs_result, .state-no_material, .state-not_plannable { background: var(--error-soft); }
+  .state-needs_result, .state-not_plannable { background: var(--error-soft); }
   .state-open { background: var(--accent-soft); }
   .deadline { font-weight: 600; color: var(--accent-text); }
   .warn { color: var(--error); }
+  .estimate { display: block; color: var(--accent-text); font-weight: 600; }
   .fix { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
   .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .actions button { min-height: 44px; }

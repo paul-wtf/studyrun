@@ -10,7 +10,6 @@ export const STATE_LABEL: Record<PlanState, string> = {
   registered: 'Angemeldet',
   passed: 'Bestanden',
   needs_result: 'Ergebnis fehlt',
-  no_material: 'Stoff fehlt',
   not_plannable: 'Nicht planbar',
   sittings_pending: 'Termine folgen'
 };
@@ -39,14 +38,14 @@ export function nextExam(entries: PlanEntry[], today: string): PlanEntry | undef
 export function deadlinesSoon(entries: PlanEntry[], today: string, days = DEADLINE_NOTICE_DAYS): PlanEntry[] {
   const last = addDays(today, days);
   return entries
-    .filter((e) => UNREGISTERED.includes(e.state) && e.register_by !== null && e.register_by >= today && e.register_by <= last)
+    .filter((e) => UNREGISTERED.includes(e.state) && !e.assumed_sitting && e.register_by !== null && e.register_by >= today && e.register_by <= last)
     .sort((a, b) => (a.register_by ?? '').localeCompare(b.register_by ?? ''));
 }
 
 export function focusSubject(plan: Plan): PlanEntry | undefined {
   const ordered = plan.order
     .map((id) => plan.entries.find((e) => e.subject_id === id))
-    .filter((e): e is PlanEntry => e !== undefined);
+    .filter((e): e is PlanEntry => e !== undefined && e.has_items);
   return ordered.find((e) => e.study_from !== null && e.study_until !== null && e.study_until > e.study_from) ?? ordered[0];
 }
 

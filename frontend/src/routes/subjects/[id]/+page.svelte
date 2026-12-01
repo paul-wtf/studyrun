@@ -7,6 +7,7 @@
   import { deDate, deDateTime, today } from '#lib/dates.ts';
   import PlanEntryCard from '#lib/components/PlanEntryCard.svelte';
   import ProgressBars from '#lib/components/ProgressBars.svelte';
+  import SubjectSettings from '#lib/components/SubjectSettings.svelte';
   import { attemptFor, subjectFacts } from '#lib/plan.ts';
 
   const ATTEMPT: Record<AttemptStatus, string> = {
@@ -120,6 +121,11 @@
     {#if entry}
       <PlanEntryCard {entry} {subject} today={day} onchange={load} />
     {/if}
+
+    <section class="card" aria-labelledby="settings-title">
+      <h2 id="settings-title">Einstellungen</h2>
+      <SubjectSettings {subject} onchange={load} />
+    </section>
 
     <section class="card" aria-labelledby="modules-title">
       <h2 id="modules-title">Module</h2>

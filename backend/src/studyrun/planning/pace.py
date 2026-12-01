@@ -15,7 +15,7 @@ WINDOW_DAYS = 28
 MIN_STUDY_DAYS = 7
 
 
-async def measured_pace(session: AsyncSession, settings: Settings, now: datetime) -> float:
+async def plan_pace(session: AsyncSession, settings: Settings, now: datetime) -> tuple[float, bool]:
     _, end = local_day_bounds(now, settings.timezone)
     first_day = now.astimezone(ZoneInfo(settings.timezone)) - timedelta(days=WINDOW_DAYS - 1)
     start, _ = local_day_bounds(first_day, settings.timezone)
@@ -38,5 +38,5 @@ async def measured_pace(session: AsyncSession, settings: Settings, now: datetime
         tz = ZoneInfo(settings.timezone)
         first_log_day = (first_log or now).astimezone(tz).date()
         age = (now.astimezone(tz).date() - first_log_day).days + 1
-        return learned / min(WINDOW_DAYS, age)
-    return pace_per_day(await get_preferences(session, settings), settings)
+        return learned / min(WINDOW_DAYS, age), True
+    return pace_per_day(await get_preferences(session, settings), settings), False

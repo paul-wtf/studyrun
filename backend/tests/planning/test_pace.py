@@ -13,7 +13,7 @@ from studyrun.models.db import (
     Preferences,
     ReviewLog,
 )
-from studyrun.planning.pace import measured_pace
+from studyrun.planning.pace import plan_pace
 
 NOW = datetime(2026, 11, 24, 9, tzinfo=UTC)
 WINDOW_START = datetime(2026, 10, 27, 23, tzinfo=UTC)
@@ -59,13 +59,13 @@ async def test_falls_back_with_fewer_than_seven_study_days(db_session, chapter):
     for n in range(6):
         for _ in range(5):
             await answer(db_session, chapter, day(n))
-    assert await measured_pace(db_session, Settings(), NOW) == pytest.approx(17 * 4 / 7)
+    assert await plan_pace(db_session, Settings(), NOW) == (pytest.approx(17 * 4 / 7), False)
 
 
 async def test_fallback_follows_the_study_time(db_session, chapter):
     db_session.add(Preferences(id=1, study_minutes_per_week=180, study_days_per_week=3))
     await db_session.flush()
-    assert await measured_pace(db_session, Settings(), NOW) == pytest.approx(11 * 3 / 7)
+    assert await plan_pace(db_session, Settings(), NOW) == (pytest.approx(11 * 3 / 7), False)
 
 
 async def test_new_items_per_day_over_28_days(db_session, chapter):
@@ -76,7 +76,7 @@ async def test_new_items_per_day_over_28_days(db_session, chapter):
     await answer(db_session, chapter, WINDOW_START)
     await answer(db_session, chapter, NOW + timedelta(hours=1))
 
-    assert await measured_pace(db_session, Settings(), NOW) == pytest.approx(9 / 28)
+    assert await plan_pace(db_session, Settings(), NOW) == (pytest.approx(9 / 28), True)
 
 
 async def test_study_days_are_berlin_days(db_session, chapter):
@@ -84,20 +84,20 @@ async def test_study_days_are_berlin_days(db_session, chapter):
         await answer(db_session, chapter, day(n + 1))
     await answer(db_session, chapter, datetime(2026, 11, 23, 23, 30, tzinfo=UTC))
 
-    assert await measured_pace(db_session, Settings(), NOW) == pytest.approx(7 / 7)
+    assert await plan_pace(db_session, Settings(), NOW) == (pytest.approx(7 / 7), True)
 
 
 async def test_falls_back_when_nothing_new_was_learned(db_session, chapter):
     old = await answer(db_session, chapter, WINDOW_START - timedelta(days=3))
     for n in range(8):
         await answer(db_session, chapter, day(n), item=old)
-    assert await measured_pace(db_session, Settings(), NOW) == pytest.approx(17 * 4 / 7)
+    assert await plan_pace(db_session, Settings(), NOW) == (pytest.approx(17 * 4 / 7), False)
 
 
 async def test_fallback_is_never_zero(db_session, chapter):
     db_session.add(Preferences(id=1, study_minutes_per_week=60, study_days_per_week=7))
     await db_session.flush()
-    assert await measured_pace(db_session, Settings(), NOW) == pytest.approx(1.0)
+    assert await plan_pace(db_session, Settings(), NOW) == (pytest.approx(1.0), False)
 
 
 async def test_young_history_divides_by_its_age(db_session, chapter):
@@ -105,4 +105,4 @@ async def test_young_history_divides_by_its_age(db_session, chapter):
         for _ in range(17):
             await answer(db_session, chapter, day(n))
 
-    assert await measured_pace(db_session, Settings(), NOW) == pytest.approx(7 * 17 / 10)
+    assert await plan_pace(db_session, Settings(), NOW) == (pytest.approx(7 * 17 / 10), True)

@@ -39,8 +39,9 @@ def subject(
     rec=None,
     not_before=None,
     sittings=SITTINGS,
+    assumed=(),
     effort=10,
-    material=True,
+    estimated=False,
     attempts=(),
 ):
     return PlanSubject(
@@ -51,13 +52,14 @@ def subject(
         not_before=not_before,
         sittings=list(sittings),
         effort_items=effort,
-        has_material=material,
         attempts=list(attempts),
+        assumed_sittings=list(assumed),
+        estimated=estimated,
     )
 
 
-def run(subjects, *, today=TODAY, pace=FAST, semesters=SEMESTERS):
-    result = plan(subjects, semesters, today, pace)
+def run(subjects, *, today=TODAY, pace=FAST, semesters=SEMESTERS, course_end=None):
+    result = plan(subjects, semesters, today, pace, course_end)
     return result, {e.subject_id: e for e in result.entries}
 
 
@@ -343,15 +345,86 @@ def test_no_feasible_sitting_keeps_the_latest_candidate():
     assert result.order == [1]
 
 
-def test_no_material_has_no_proposal():
-    result, entries = run([subject(1, material=False)])
-    assert (entries[1].state, entries[1].sitting, entries[1].register_by) == (
-        "no_material",
-        None,
-        None,
+def test_subject_without_booklets_is_planned_on_its_estimate():
+    result, entries = run([subject(1, effort=600, estimated=True)], pace=10.0)
+    entry = entries[1]
+    assert (entry.state, entry.sitting, entry.feasible) == ("open", date(2027, 2, 14), True)
+    assert entry.study_until == TODAY + timedelta(days=60)
+    assert result.order == [1]
+    assert result.conflicts == []
+
+
+COURSE_END = date(2027, 9, 30)
+
+
+def test_no_sitting_after_the_course_end_is_proposed():
+    result, entries = run([subject(1, effort=10_000)], pace=1.0, course_end=COURSE_END)
+    entry = entries[1]
+    assert (entry.state, entry.sitting, entry.feasible) == ("open", date(2027, 8, 22), False)
+    assert kinds(result) == [(1, "after_course_end")]
+    message = result.conflicts[0].message_de
+    assert message.startswith("Passt nicht bis zum Lehrgangsende (30.09.2027).")
+    assert "22.08.2027" in message
+
+
+def test_course_end_on_a_sitting_day_still_allows_it():
+    _, entries = run([subject(1, effort=10_000)], pace=1.0, course_end=date(2027, 8, 22))
+    assert entries[1].sitting == date(2027, 8, 22)
+
+
+def test_full_months_before_the_course_end_do_not_fit():
+    result, entries = run(
+        [
+            subject(1, sittings=[date(2027, 2, 14)], attempts=[(date(2027, 2, 14), REGISTERED)]),
+            subject(2, sittings=[date(2027, 2, 21), date(2027, 11, 14)]),
+        ],
+        course_end=COURSE_END,
     )
-    assert kinds(result) == [(1, "no_material")]
+    assert (entries[2].sitting, entries[2].feasible) == (None, False)
+    assert kinds(result) == [(2, "after_course_end")]
+
+
+def test_eligible_only_after_the_course_end_does_not_fit():
+    result, entries = run([subject(1, earliest="6a")], course_end=COURSE_END)
+    assert (entries[1].state, entries[1].sitting) == ("open", None)
+    message = "Passt nicht bis zum Lehrgangsende (30.09.2027). Bis dahin gibt es keinen möglichen"
+    assert [(c.kind, c.message_de) for c in result.conflicts] == [
+        ("after_course_end", f"{message} Termin.")
+    ]
     assert result.order == []
+
+
+def test_attempts_after_the_course_end_are_kept_but_flagged():
+    result, entries = run(
+        [
+            subject(1, attempts=[(date(2027, 11, 14), REGISTERED)]),
+            subject(2, attempts=[(date(2028, 2, 20), PLANNED)]),
+        ],
+        course_end=COURSE_END,
+    )
+    assert (entries[1].state, entries[1].sitting) == ("registered", date(2027, 11, 14))
+    assert (entries[2].state, entries[2].sitting) == ("planned", date(2028, 2, 20))
+    after = "liegt nach dem Lehrgangsende (30.09.2027)."
+    assert [(c.subject_id, c.kind, c.message_de) for c in result.conflicts] == [
+        (1, "after_course_end", f"Der Termin am 14.11.2027 {after}"),
+        (2, "after_course_end", f"Der Termin am 20.02.2028 {after}"),
+    ]
+
+
+def test_assumed_sittings_are_candidates_and_marked():
+    published = [date(2027, 2, 14), date(2027, 5, 16)]
+    assumed = [date(2028, 2, 13), date(2028, 5, 14)]
+    result, entries = run(
+        [subject(1, sittings=published, assumed=assumed, effort=400)],
+        pace=1.0,
+        course_end=date(2028, 9, 30),
+    )
+    entry = entries[1]
+    assert (entry.sitting, entry.assumed_sitting, entry.feasible) == (date(2028, 2, 13), True, True)
+    assert entry.register_by == date(2028, 1, 23)
+    assert result.conflicts == []
+    _, entries = run([subject(1, sittings=published, assumed=assumed)])
+    assert (entries[1].sitting, entries[1].assumed_sitting) == (date(2027, 2, 14), False)
 
 
 def test_missing_semester_is_not_plannable():

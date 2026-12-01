@@ -113,12 +113,12 @@ const TODAY = new Date('2026-11-24T10:00:00+01:00');
 const attempt = (id, sitting, status) => ({ id, sitting, status });
 const subject = (id, name, extra) => ({
   id, name, duration_minutes: 90, earliest_semester: '3a', recommended_semester: 3, not_before: null, pass_mark: 50,
-  module_ids: [], attempts: [], introduced_share: 0, unlocked: false, ...extra
+  module_ids: [], attempts: [], introduced_share: 0, unlocked: false, expected_booklets: null, effective_expected_booklets: 3, ...extra
 });
 const subjects = [
   subject(1, 'Kosten- und Leistungsrechnung', { sittings: ['2026-12-20', '2027-03-21'], module_ids: [1], introduced_share: 0.86, unlocked: true }),
   subject(2, 'Statistik', { duration_minutes: 120, sittings: ['2026-12-20', '2027-02-14', '2027-05-16'], module_ids: [2], introduced_share: 0.4, attempts: [attempt(21, '2027-02-14', 'registered')] }),
-  subject(3, 'Personalwirtschaft', { recommended_semester: 4, sittings: ['2027-01-17', '2027-03-21'], attempts: [attempt(31, '2027-03-21', 'planned')] }),
+  subject(3, 'Personalwirtschaft', { recommended_semester: 4, sittings: ['2027-01-17', '2027-03-21'], attempts: [attempt(31, '2027-03-21', 'planned')], expected_booklets: 5, effective_expected_booklets: 5 }),
   subject(4, 'Wirtschaftsrecht', { sittings: ['2027-01-17', '2027-04-18'] }),
   subject(5, 'Marketing', { earliest_semester: '6a', recommended_semester: 6, sittings: ['2027-01-17', '2027-05-16'] }),
   subject(6, 'Grundlagen der BWL', { sittings: ['2026-06-14', '2026-11-15', '2027-02-14'], attempts: [attempt(62, '2026-06-14', 'planned'), attempt(61, '2026-11-15', 'registered')] }),
@@ -130,26 +130,58 @@ const semesters = [
   { label: '4a', starts_on: '2027-04-01' }
 ];
 const entry = (s, state, extra = {}) => ({
-  subject_id: s.id, subject_name: s.name, state, sitting: null, register_by: null, feasible: true, study_from: null, study_until: null, ...extra
+  subject_id: s.id, subject_name: s.name, state, sitting: null, register_by: null, feasible: true, study_from: null, study_until: null,
+  estimated: false, effort_items: 320, assumed_sitting: false, has_items: true, ...extra
+});
+const fit = (extra = {}) => ({
+  fits: true, course_end: '2028-09-30', missing: [], late_attempts: [], study_minutes_per_week: 360, needed_minutes_per_week: null, needed_pace_per_day: null, uses_measured_pace: false, ...extra
 });
 const plan = {
   entries: [
     entry(subjects[0], 'open', { sitting: '2026-12-20', register_by: '2026-11-29', study_from: '2026-11-24', study_until: '2026-12-14' }),
     entry(subjects[1], 'registered', { sitting: '2027-02-14', study_from: '2026-12-14', study_until: '2027-01-26' }),
-    entry(subjects[2], 'planned', { sitting: '2027-03-21', register_by: '2027-02-28', feasible: false, study_from: '2027-01-26', study_until: '2027-03-30' }),
-    entry(subjects[3], 'no_material'),
+    entry(subjects[2], 'planned', { sitting: '2027-03-21', register_by: '2027-02-28', study_from: '2027-01-26', study_until: '2027-03-30' }),
+    entry(subjects[3], 'open', { sitting: '2027-04-18', register_by: '2027-03-28', study_from: '2027-03-30', study_until: '2027-04-10', estimated: true, effort_items: 600, has_items: false }),
     entry(subjects[4], 'not_plannable'),
     entry(subjects[5], 'needs_result', { sitting: '2026-11-15' }),
     entry(subjects[6], 'passed', { sitting: '2026-10-11' })
   ],
   conflicts: [
     { subject_id: 3, subject_name: 'Personalwirtschaft', kind: 'squeezes_other', message: 'Dein Termin für Personalwirtschaft macht die Vorbereitung auf Statistik zu knapp.' },
-    { subject_id: 4, subject_name: 'Wirtschaftsrecht', kind: 'no_material', message: 'Stoff fehlt: Für dieses Fach gibt es noch kein Heft.' },
     { subject_id: 5, subject_name: 'Marketing', kind: 'missing_semester', message: 'Für Semester 6a fehlt das Startdatum.' }
   ],
-  order: [1, 2, 3],
-  pace_per_day: 6.4
+  order: [1, 2, 3, 4],
+  pace_per_day: 9.7,
+  fit: fit()
 };
+const assumed = (extra = {}) => entry(subjects[4], 'open', { sitting: '2028-05-14', register_by: '2028-04-23', study_from: '2027-04-10', study_until: '2028-05-01', assumed_sitting: true, estimated: true, effort_items: 840, has_items: false, ...extra });
+const withPlan = (extra) => ({ ...plan, ...extra });
+const patched = (entries, patches) => entries.map((e) => (patches[e.subject_id] ? { ...e, ...patches[e.subject_id] } : e));
+const keepConflicts = plan.conflicts.filter((c) => c.subject_id !== 5);
+const marketing = (extra) => [...plan.entries.filter((e) => e.subject_id !== 5), assumed(extra)];
+const planNoFit = withPlan({
+  entries: patched(marketing({ sitting: null, register_by: null, feasible: false, study_from: null, study_until: null, assumed_sitting: false }), {
+    3: { feasible: false },
+    4: { feasible: false }
+  }),
+  conflicts: [
+    ...keepConflicts,
+    { subject_id: 5, subject_name: 'Marketing', kind: 'after_course_end', message: 'Passt nicht bis zum Lehrgangsende (30.09.2028). Beim aktuellen Tempo reicht die Zeit für keinen Termin.' }
+  ],
+  fit: fit({ fits: false, missing: ['Marketing', 'Personalwirtschaft', 'Wirtschaftsrecht'], needed_minutes_per_week: 600, needed_pace_per_day: 16.2 })
+});
+const planLate = withPlan({
+  entries: patched(marketing(), { 2: { sitting: '2028-10-14' }, 3: { sitting: '2028-11-12', register_by: '2028-10-22' } }),
+  conflicts: keepConflicts,
+  fit: fit({ fits: false, late_attempts: ['Personalwirtschaft', 'Statistik'] })
+});
+const planMeasured = withPlan({
+  pace_per_day: 4.2,
+  entries: patched(marketing({ feasible: false }), { 4: { feasible: false } }),
+  conflicts: keepConflicts,
+  fit: fit({ fits: false, missing: ['Marketing', 'Wirtschaftsrecht'], needed_minutes_per_week: 780, needed_pace_per_day: 13.1, uses_measured_pace: true })
+});
+const planAssumed = withPlan({ entries: marketing(), conflicts: keepConflicts });
 const progress = {
   week: {
     days: ['23', '24', '25', '26', '27', '28', '29'].map((d, i) => ({ date: `2026-11-${d}`, done: i < 2 })),
@@ -227,9 +259,9 @@ function base(method, path) {
   if (method === 'GET' && /^\/api\/subjects\/\d+\/mocks$/.test(path)) return json(current.openMock ? [openMock, ...mocks] : mocks);
   if (method === 'GET' && path === `/api/mock/${openMock.id}`) return json({ ...openMock, subject_id: 1, subject_name: subjects[0].name, finished: false, finishing: !current.expiredMock, expired: true, entries: [], result: null });
   if (method === 'GET' && path === '/api/semesters') return json(semesters);
-  if (method === 'GET' && path === '/api/plan') return json(plan);
+  if (method === 'GET' && path === '/api/plan') return json(current.plan ?? plan);
   if (method === 'GET' && path === '/api/progress') return json(current.today ? { ...progress, today: current.today } : progress);
-  if (method === 'GET' && path === '/api/preferences') return json({ study_minutes_per_week: 360, study_days_per_week: 4, new_per_study_day: 17, pace_per_day: 9.7 });
+  if (method === 'GET' && path === '/api/preferences') return json({ study_minutes_per_week: 360, study_days_per_week: 4, new_per_study_day: 17, pace_per_day: 9.7, course_end: null, effective_course_end: '2028-09-30' });
   return undefined;
 }
 
@@ -284,6 +316,12 @@ const SCENARIOS = [
   { name: 'flags', path: '/flags', wait: 'text=Im Heft nachlesen' },
   { name: 'costs', path: '/costs', wait: 'text=Dieser Monat' },
   { name: 'plan', path: '/plan', wait: 'text=Termine' },
+  { name: 'plan-fits', path: '/plan', plan: planAssumed, wait: 'text=passen bis zum' },
+  { name: 'plan-nofit', path: '/plan', plan: planNoFit, wait: 'text=passen nicht bis zum' },
+  { name: 'plan-late', path: '/plan', plan: planLate, wait: 'text=Termin ändern' },
+  { name: 'plan-measured', path: '/plan', plan: planMeasured, wait: 'text=Dein Tempo bisher' },
+  { name: 'subject-expected', path: '/subjects/4', wait: 'text=geschätzt' },
+  { name: 'subject-expected-set', path: '/subjects/3', wait: 'text=Erwartete Hefte' },
   { name: 'subjects', path: '/subjects', wait: 'text=Semesterstarts' },
   { name: 'subject', path: '/subjects/1', wait: 'text=Bosskämpfe' },
   { name: 'subject-open', path: '/subjects/1', subjectRun: true, openMock: true, wait: 'text=Auswertung abschließen' },
@@ -367,14 +405,18 @@ await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const origin = `http://127.0.0.1:${server.address().port}`;
 console.log(`serving ${buildDir} on ${origin}, themes: ${THEMES.map((t) => t ?? 'default').join(', ')}`);
 
-const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
+const browser = await chromium.launch({
+  ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
+  args: ['--lang=de-DE'],
+  env: { ...process.env, LANGUAGE: 'de' }
+});
 try {
   for (const [vpName, viewport] of Object.entries(VIEWPORTS)) {
     for (const theme of THEMES) {
       for (const scenario of SCENARIOS.filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))) {
         current = scenario;
         runCalls = 0;
-        const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
+        const context = await browser.newContext({ viewport, deviceScaleFactor: 2, locale: 'de-DE' });
         await context.clock.setFixedTime(TODAY);
         if (theme) await context.addInitScript((t) => localStorage.setItem('studyrun-theme', t), theme);
         const page = await context.newPage();

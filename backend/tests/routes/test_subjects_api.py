@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 from studyrun.deps import get_now
+from studyrun.models.db import Booklet
 
 IMPORT = {
     "semesters": {"3a": "2026-10-01", "3b": "2027-01-04"},
@@ -132,8 +133,37 @@ async def test_semester_put_and_subject_patch_validation(api):
     for mark in (0, 101):
         resp = await client.patch(f"/api/subjects/{alpha['id']}", json={"pass_mark": mark})
         assert resp.status_code == 422
+    for count in (0, 21):
+        resp = await client.patch(f"/api/subjects/{alpha['id']}", json={"expected_booklets": count})
+        assert resp.status_code == 422
     assert (await client.get("/api/subjects/999")).status_code == 404
     assert (await client.patch("/api/subjects/999", json={})).status_code == 404
+
+
+async def test_expected_booklets_default_and_override(api, db_session):
+    client, _ = api
+    await _import(client)
+    alpha, beta = await _subject(client, "Alpha"), await _subject(client, "Beta")
+    assert (alpha["expected_booklets"], alpha["effective_expected_booklets"]) == (None, 3)
+
+    for _ in range(2):
+        module = (await client.post("/api/modules", json={"name": "M"})).json()
+        await client.patch(f"/api/modules/{module['id']}", json={"subject_id": beta["id"]})
+        db_session.add(Booklet(module_id=module["id"], filename="b.pdf", pdf=b"", page_count=1))
+    await db_session.flush()
+    beta = await _subject(client, "Beta")
+    assert (beta["expected_booklets"], beta["effective_expected_booklets"]) == (None, 2)
+    assert (await _subject(client, "Alpha"))["effective_expected_booklets"] == 2
+
+    resp = await client.patch(f"/api/subjects/{alpha['id']}", json={"expected_booklets": 5})
+    assert (resp.json()["expected_booklets"], resp.json()["effective_expected_booklets"]) == (5, 5)
+    resp = await client.patch(f"/api/subjects/{alpha['id']}", json={"pass_mark": 70})
+    assert resp.json()["expected_booklets"] == 5
+    resp = await client.patch(f"/api/subjects/{alpha['id']}", json={"expected_booklets": None})
+    assert (resp.json()["expected_booklets"], resp.json()["effective_expected_booklets"]) == (
+        None,
+        2,
+    )
 
 
 async def test_module_assignment_and_unassignment(api):

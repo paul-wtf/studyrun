@@ -48,6 +48,22 @@ describe('subject page', () => {
     expect(screen.getByText('Anmelden bis 10.01.2027')).toBeInTheDocument();
   });
 
+  it('lets the expected number of booklets be set with the default as placeholder', async () => {
+    const { calls } = mockApi(routes({ 'PATCH /api/subjects/1': subject({ expected_booklets: 4 }) }, subject({ effective_expected_booklets: 3 })));
+    render(Page);
+    const field = await screen.findByLabelText('Erwartete Hefte');
+    expect(field).toHaveAttribute('placeholder', '3');
+    await userEvent.type(field, '4');
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    await vi.waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ expected_booklets: 4 }));
+  });
+
+  it('explains an estimated plan entry on the subject page', async () => {
+    mockApi(routes({ 'GET /api/plan': { ...PLAN, entries: [planEntry({ sitting: '2027-01-31', estimated: true, effort_items: 600 })] } }));
+    render(Page);
+    expect(await screen.findByText('geschätzt: 600 Fragen')).toBeInTheDocument();
+  });
+
   it('starts a subject run', async () => {
     mockApi(routes());
     render(Page);

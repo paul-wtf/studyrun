@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, countdown, deDate, deDateTime, monthLabel, today } from './dates.ts';
+import { addDays, addYears, countdown, deDate, deDateTime, monthLabel, today } from './dates.ts';
 
 describe('dates', () => {
   it('takes today from the Berlin calendar', () => {
@@ -10,6 +10,11 @@ describe('dates', () => {
   it('adds days across a month and a clock change', () => {
     expect(addDays('2026-10-20', 14)).toBe('2026-11-03');
     expect(addDays('2027-03-27', 2)).toBe('2027-03-29');
+  });
+
+  it('adds years and keeps the end of February', () => {
+    expect(addYears('2026-11-24', 10)).toBe('2036-11-24');
+    expect(addYears('2028-02-29', 10)).toBe('2038-02-28');
   });
 
   it('writes dates the German way', () => {

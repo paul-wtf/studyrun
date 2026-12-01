@@ -1,10 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import StudyTime from './StudyTime.svelte';
 import { mockApi } from '#lib/test/mockApi.ts';
 
-const PREFS = { study_minutes_per_week: 360, study_days_per_week: 4, new_per_study_day: 17, pace_per_day: 9.7 };
+const PREFS = {
+  study_minutes_per_week: 360,
+  study_days_per_week: 4,
+  new_per_study_day: 17,
+  pace_per_day: 9.7,
+  course_end: null,
+  effective_course_end: '2028-09-30'
+};
 
 describe('StudyTime', () => {
   it('shows the setting in hours and the derived pace', () => {
@@ -80,6 +87,52 @@ describe('StudyTime', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }));
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toEqual({ study_minutes_per_week: 100, study_days_per_week: 5 });
+  });
+
+  it('shows the course end and the default behind it', () => {
+    render(StudyTime, { props: { preferences: { ...PREFS, course_end: '2028-06-30', effective_course_end: '2028-06-30' }, onchange: vi.fn() } });
+    expect(screen.getByLabelText('Lehrgangsende')).toHaveValue('2028-06-30');
+    expect(screen.getByText(/Leer lassen für die Voreinstellung aus den Semesterstarts/)).toBeInTheDocument();
+  });
+
+  it('leaves the field empty and names the default while none is set', () => {
+    render(StudyTime, { props: { preferences: PREFS, onchange: vi.fn() } });
+    expect(screen.getByLabelText('Lehrgangsende')).toHaveValue('');
+    expect(screen.getByText(/Voreinstellung aus den Semesterstarts: 30\.09\.2028/)).toBeInTheDocument();
+  });
+
+  it('asks for semester starts when there is no course end to default to', () => {
+    render(StudyTime, { props: { preferences: { ...PREFS, effective_course_end: null }, onchange: vi.fn() } });
+    expect(screen.getByText(/Kein Lehrgangsende bekannt/)).toBeInTheDocument();
+  });
+
+  it('offers a course end from tomorrow up to ten years ahead', () => {
+    vi.useFakeTimers({ now: new Date('2026-11-24T10:00:00Z'), toFake: ['Date'] });
+    try {
+      render(StudyTime, { props: { preferences: PREFS, onchange: vi.fn() } });
+      expect(screen.getByLabelText('Lehrgangsende')).toHaveAttribute('min', '2026-11-25');
+      expect(screen.getByLabelText('Lehrgangsende')).toHaveAttribute('max', '2036-11-24');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends a changed course end next to the study time', async () => {
+    const { calls } = mockApi({ 'PUT /api/preferences': PREFS });
+    render(StudyTime, { props: { preferences: PREFS, onchange: vi.fn() } });
+    await fireEvent.input(screen.getByLabelText('Lehrgangsende'), { target: { value: '2028-06-30' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toEqual({ study_minutes_per_week: 360, study_days_per_week: 4, course_end: '2028-06-30' });
+  });
+
+  it('clears a set course end back to the default', async () => {
+    const { calls } = mockApi({ 'PUT /api/preferences': PREFS });
+    render(StudyTime, { props: { preferences: { ...PREFS, course_end: '2028-06-30' }, onchange: vi.fn() } });
+    await fireEvent.input(screen.getByLabelText('Lehrgangsende'), { target: { value: '' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toMatchObject({ course_end: null });
   });
 
   it('disables saving while nothing changed', async () => {

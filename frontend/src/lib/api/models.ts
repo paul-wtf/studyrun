@@ -34,6 +34,7 @@ export type Semester = S['SemesterOut'];
 export type ImportResult = S['ImportOut'];
 export type Plan = S['PlanOut'];
 export type PlanEntry = S['PlanEntryOut'];
+export type Fit = S['FitOut'];
 export type PlanState = PlanEntry['state'];
 export type Conflict = S['ConflictOut'];
 export type ConflictKind = Conflict['kind'];

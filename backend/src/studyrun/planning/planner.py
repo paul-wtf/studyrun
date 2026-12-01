@@ -15,15 +15,14 @@ EntryState = Literal[
     "registered",
     "passed",
     "needs_result",
-    "no_material",
     "not_plannable",
     "sittings_pending",
 ]
 ConflictKind = Literal[
     "no_feasible_sitting",
+    "after_course_end",
     "two_in_month",
     "before_not_before",
-    "no_material",
     "missing_semester",
     "planned_not_allowed",
     "squeezes_other",
@@ -41,8 +40,9 @@ class PlanSubject:
     not_before: date | None
     sittings: list[date]
     effort_items: int
-    has_material: bool
     attempts: list[tuple[date, AttemptStatus]] = field(default_factory=list)
+    assumed_sittings: list[date] = field(default_factory=list)
+    estimated: bool = False
 
 
 @dataclass
@@ -54,6 +54,7 @@ class PlanEntry:
     feasible: bool = False
     study_from: date | None = None
     study_until: date | None = None
+    assumed_sitting: bool = False
 
 
 @dataclass(frozen=True)
@@ -108,11 +109,17 @@ def _month_de(d: date) -> str:
 
 class _Planner:
     def __init__(
-        self, subjects: list[PlanSubject], semesters: dict[str, date], today: date, pace: float
+        self,
+        subjects: list[PlanSubject],
+        semesters: dict[str, date],
+        today: date,
+        pace: float,
+        course_end: date | None,
     ) -> None:
         self.subjects = subjects
         self.semesters = semesters
         self.today = today
+        self.course_end = course_end
         self.deadline = today + timedelta(days=REGISTRATION_DAYS)
         self.by_id = {s.id: s for s in subjects}
         self.days = {
@@ -130,6 +137,25 @@ class _Planner:
 
     def conflict(self, subject: PlanSubject, kind: ConflictKind, message: str) -> None:
         self.conflicts.append(Conflict(subject.id, kind, message))
+
+    def unfit(self, subject: PlanSubject, message: str) -> None:
+        if self.course_end is None:
+            self.conflict(subject, "no_feasible_sitting", message)
+        else:
+            self.conflict(
+                subject,
+                "after_course_end",
+                f"Passt nicht bis zum Lehrgangsende ({_de(self.course_end)}). {message}",
+            )
+
+    def check_course_end(self, subject: PlanSubject, sitting: date) -> None:
+        if self.course_end is not None and sitting > self.course_end:
+            self.conflict(
+                subject,
+                "after_course_end",
+                f"Der Termin am {_de(sitting)} liegt nach dem Lehrgangsende "
+                f"({_de(self.course_end)}).",
+            )
 
     def schedule(self, subject: PlanSubject, sitting: date) -> None:
         self.scheduled[subject.id] = sitting
@@ -197,6 +223,7 @@ class _Planner:
                         f"Angemeldet für den {_de(sitting)}, möglich erst ab dem "
                         f"{_de(s.not_before)}.",
                     )
+                self.check_course_end(s, sitting)
                 self.schedule(s, sitting)
             else:
                 self.taken.setdefault(_month(sitting), s.name)
@@ -235,6 +262,7 @@ class _Planner:
                         f"Dein Termin für {s.name} macht die Vorbereitung auf "
                         f"{self.names(harmed)} zu knapp.",
                     )
+                self.check_course_end(s, sitting)
                 self.entries[s.id].state = "planned"
                 self.schedule(s, sitting)
             else:
@@ -252,7 +280,8 @@ class _Planner:
 
     def candidates(self, s: PlanSubject, eligible: date) -> tuple[list[date], list[date]]:
         lower = max(eligible, self.deadline, s.not_before or eligible)
-        possible = sorted({d for d in s.sittings if d >= lower})
+        upper = self.course_end or date.max
+        possible = sorted({d for d in [*s.sittings, *s.assumed_sittings] if lower <= d <= upper})
         window = (
             self.semesters.get(f"{s.recommended_semester}a")
             if s.recommended_semester is not None
@@ -275,17 +304,14 @@ class _Planner:
                     f"Für Semester {s.earliest_semester} fehlt das Startdatum.",
                 )
                 continue
-            if not s.has_material:
-                entry.state = "no_material"
-                self.conflict(
-                    s, "no_material", "Stoff fehlt: Für dieses Fach gibt es noch kein Heft."
-                )
-                continue
             preferred, earlier = self.candidates(s, eligible)
             if not preferred and not earlier:
-                entry.state = "sittings_pending"
+                if self.course_end is None or not s.sittings:
+                    entry.state = "sittings_pending"
+                else:
+                    self.unfit(s, "Bis dahin gibt es keinen möglichen Termin.")
                 continue
-            first_eligible = min(d for d in s.sittings if d >= eligible)
+            first_eligible = min(d for d in [*s.sittings, *s.assumed_sittings] if d >= eligible)
             queue.append((s, first_eligible, preferred, earlier))
 
         queue.sort(
@@ -303,9 +329,8 @@ class _Planner:
     def choose(self, s: PlanSubject, preferred: list[date], earlier: list[date]) -> None:
         free = [d for d in earlier + preferred if _month(d) not in self.taken]
         if not free:
-            self.conflict(
+            self.unfit(
                 s,
-                "no_feasible_sitting",
                 "Kein freier Termin: Jeder mögliche Termin liegt in einem Monat, "
                 "in dem schon eine Prüfung ansteht.",
             )
@@ -333,15 +358,12 @@ class _Planner:
                 if displaced
                 else "Beim aktuellen Tempo reicht die Zeit für keinen Termin."
             )
-            self.conflict(
-                s, "no_feasible_sitting", f"{reason} Vorgeschlagen ist der {_de(choice)}."
-            )
+            self.unfit(s, f"{reason} Vorgeschlagen ist der {_de(choice)}.")
             self.schedule(s, choice)
             return
         squeezed = self.names(list(dict.fromkeys(i for d in free for i in checks[d][1])))
-        self.conflict(
+        self.unfit(
             s,
-            "no_feasible_sitting",
             f"Kein Termin passt: Jeder freie Termin würde die Vorbereitung auf {squeezed} "
             "zu knapp machen.",
         )
@@ -352,9 +374,13 @@ class _Planner:
             entry = self.entries[slot.subject_id]
             entry.study_from, entry.study_until = slot.study_from, slot.study_until
             entry.feasible = slot.feasible
-        for entry in self.entries.values():
+        for s in self.subjects:
+            entry = self.entries[s.id]
             if entry.state in ("open", "planned") and entry.sitting is not None:
                 entry.register_by = entry.sitting - timedelta(days=REGISTRATION_DAYS)
+            entry.assumed_sitting = (
+                entry.sitting in s.assumed_sittings and entry.sitting not in s.sittings
+            )
         return Plan(
             entries=[self.entries[s.id] for s in self.subjects],
             order=[slot.subject_id for slot in slots],
@@ -363,11 +389,15 @@ class _Planner:
 
 
 def plan(
-    subjects: list[PlanSubject], semesters: dict[str, date], today: date, pace_per_day: float
+    subjects: list[PlanSubject],
+    semesters: dict[str, date],
+    today: date,
+    pace_per_day: float,
+    course_end: date | None = None,
 ) -> Plan:
     if pace_per_day <= 0:
         raise ValueError("pace_per_day must be positive")
-    planner = _Planner(subjects, semesters, today, pace_per_day)
+    planner = _Planner(subjects, semesters, today, pace_per_day, course_end)
     planned, open_ = planner.fix_attempts()
     open_ += planner.keep_planned(planned)
     planner.propose(open_)
