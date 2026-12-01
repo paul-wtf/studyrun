@@ -69,7 +69,7 @@ describe('practice exam page', () => {
     let sent = false;
     const { calls } = mockApi({
       'GET /api/practice-exams/30': () => (sent ? handedIn : practiceExam()),
-      'POST /api/exam-tasks/7/answers': () => {
+      'POST /api/practice-exams/30/tasks/7/answers': () => {
         sent = true;
         return json(202, { id: 60, status: 'submitted' });
       }
@@ -123,7 +123,7 @@ describe('practice exam page', () => {
     let sent = false;
     mockApi({
       'GET /api/practice-exams/30': () => (sent ? late : practiceExam()),
-      'POST /api/exam-tasks/7/answers': () => {
+      'POST /api/practice-exams/30/tasks/7/answers': () => {
         sent = true;
         return json(202, { id: 60, status: 'submitted' });
       }

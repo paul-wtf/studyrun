@@ -4,8 +4,6 @@
     blob: Blob;
     url: string;
   }
-
-  export const MAX_PAGES = 10;
 </script>
 
 <script lang="ts">
@@ -15,11 +13,13 @@
   let {
     pages = $bindable([]),
     preparing = $bindable(false),
-    disabled = false
-  }: { pages?: PhotoPage[]; preparing?: boolean; disabled?: boolean } = $props();
+    disabled = false,
+    maxPages
+  }: { pages?: PhotoPage[]; preparing?: boolean; disabled?: boolean; maxPages: number } = $props();
 
   let error = $state('');
   let next = 0;
+  let alive = true;
 
   async function add(input: HTMLInputElement) {
     const files = [...(input.files ?? [])];
@@ -29,19 +29,21 @@
     preparing = true;
     try {
       for (const file of files) {
-        if (pages.length >= MAX_PAGES) {
-          error = `Höchstens ${MAX_PAGES} Seiten pro Antwort.`;
+        if (pages.length >= maxPages) {
+          error = `Höchstens ${maxPages} Seiten pro Antwort.`;
           break;
         }
         try {
           const { page, thumb } = await preparePhoto(file);
+          if (!alive) return;
           pages = [...pages, { id: ++next, blob: page, url: URL.createObjectURL(thumb) }];
         } catch (e) {
+          if (!alive) return;
           error = e instanceof PhotoError ? e.message : `${file.name} ließ sich nicht als Bild lesen.`;
         }
       }
     } finally {
-      preparing = false;
+      if (alive) preparing = false;
     }
   }
 
@@ -56,15 +58,18 @@
     pages = list;
   }
 
-  onDestroy(() => pages.forEach((p) => URL.revokeObjectURL(p.url)));
+  onDestroy(() => {
+    alive = false;
+    pages.forEach((p) => URL.revokeObjectURL(p.url));
+  });
 </script>
 
 <div class="stack">
   <label>
     Fotos hinzufügen
-    <input type="file" accept="image/*" multiple disabled={disabled || preparing || pages.length >= MAX_PAGES} onchange={(e) => add(e.currentTarget)} />
+    <input type="file" accept="image/*" multiple disabled={disabled || preparing || pages.length >= maxPages} onchange={(e) => add(e.currentTarget)} />
   </label>
-  <p class="muted">Bis zu {MAX_PAGES} Seiten, in der Reihenfolge, in der sie gelesen werden sollen.</p>
+  <p class="muted">Bis zu {maxPages} Seiten, in der Reihenfolge, in der sie gelesen werden sollen.</p>
   {#if preparing}<p class="muted" role="status">Fotos werden vorbereitet …</p>{/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if pages.length}

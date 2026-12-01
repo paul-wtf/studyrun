@@ -15,6 +15,7 @@ vi.mock('#lib/images.ts', () => {
   };
 });
 
+import { preparePhoto } from '#lib/images.ts';
 import ExamAnswerForm from './ExamAnswerForm.svelte';
 
 const json = (status: number, body: unknown) =>
@@ -37,6 +38,7 @@ describe('ExamAnswerForm', () => {
   let n = 0;
   beforeEach(() => {
     n = 0;
+    vi.mocked(preparePhoto).mockClear();
     URL.createObjectURL = vi.fn(() => `blob:seite-${++n}`);
     URL.revokeObjectURL = vi.fn();
   });
@@ -79,6 +81,44 @@ describe('ExamAnswerForm', () => {
     await userEvent.upload(screen.getByLabelText('Fotos hinzufügen'), many);
     expect(await screen.findByText('Höchstens 10 Seiten pro Antwort.')).toBeInTheDocument();
     await vi.waitFor(() => expect(within(screen.getByRole('list', { name: 'Seiten' })).getAllByRole('listitem')).toHaveLength(10));
+  });
+
+  it('takes the page limit from the task', async () => {
+    const limits = { ...writtenTask().limits, max_pages: 3 };
+    render(ExamAnswerForm, { task: writtenTask({ limits }), onsubmitted: vi.fn() });
+    expect(screen.getByText(/Bis zu 3 Seiten/)).toBeInTheDocument();
+    await userEvent.upload(screen.getByLabelText('Fotos hinzufügen'), Array.from({ length: 4 }, (_, i) => photo(`p${i}.jpg`)));
+    expect(await screen.findByText('Höchstens 3 Seiten pro Antwort.')).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Seiten' })).getAllByRole('listitem')).toHaveLength(3);
+    expect(screen.getByLabelText('Fotos hinzufügen')).toBeDisabled();
+  });
+
+  it('stops preparing photos once the form is gone', async () => {
+    let release = () => {};
+    vi.mocked(preparePhoto).mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          release = () => done({ page: new Blob(['p']), thumb: new Blob(['t']) });
+        })
+    );
+    const { unmount } = render(ExamAnswerForm, { task: writtenTask(), onsubmitted: vi.fn() });
+    await userEvent.upload(screen.getByLabelText('Fotos hinzufügen'), [photo('a.jpg'), photo('b.jpg')]);
+    await vi.waitFor(() => expect(preparePhoto).toHaveBeenCalledTimes(1));
+    unmount();
+    release();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(preparePhoto).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends an answer given in a practice exam to that exam', async () => {
+    const onsubmitted = vi.fn();
+    const { calls } = mockApi({ 'POST /api/practice-exams/30/tasks/7/answers': () => json(202, { id: 55, status: 'submitted' }) });
+    render(ExamAnswerForm, { task: writtenTask(), examId: 30, onsubmitted });
+    await userEvent.type(screen.getByRole('textbox', { name: 'Antwort' }), 'Text');
+    await userEvent.click(screen.getByRole('button', { name: 'Abgeben' }));
+    await vi.waitFor(() => expect(onsubmitted).toHaveBeenCalledWith({ id: 55, status: 'submitted' }));
+    expect(calls.map((c) => c.path)).toEqual(['/api/practice-exams/30/tasks/7/answers']);
   });
 
   it('says which photo stays too large after shrinking and keeps the others', async () => {

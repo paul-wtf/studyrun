@@ -172,7 +172,7 @@
             <ExamAnswerGiven answer={entry.answer} />
           </div>
         {:else if !timeUp || entry.task.kind === 'written'}
-          <ExamAnswerForm task={entry.task} photosOnly={timeUp} onsubmitted={refresh} />
+          <ExamAnswerForm task={entry.task} examId={id} photosOnly={timeUp} onsubmitted={refresh} />
         {:else}
           <p class="card muted">Nicht abgegeben</p>
         {/if}

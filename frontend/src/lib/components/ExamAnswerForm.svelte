@@ -7,8 +7,14 @@
   let {
     task,
     onsubmitted,
-    photosOnly = false
-  }: { task: PracticeTask; onsubmitted: (created: ExamAnswerCreated) => void | Promise<void>; photosOnly?: boolean } = $props();
+    photosOnly = false,
+    examId = null
+  }: {
+    task: PracticeTask;
+    onsubmitted: (created: ExamAnswerCreated) => void | Promise<void>;
+    photosOnly?: boolean;
+    examId?: number | null;
+  } = $props();
 
   const uid = $props.id();
   const start = untrack(() => task);
@@ -36,7 +42,8 @@
     busy = true;
     error = '';
     try {
-      await onsubmitted(await api.post<ExamAnswerCreated>(`/api/exam-tasks/${task.id}/answers`, body()));
+      const path = examId === null ? `/api/exam-tasks/${task.id}/answers` : `/api/practice-exams/${examId}/tasks/${task.id}/answers`;
+      await onsubmitted(await api.post<ExamAnswerCreated>(path, body()));
     } catch (e) {
       if (!(e instanceof SessionExpiredError)) error = errorText(e);
     } finally {
@@ -71,7 +78,7 @@
     {:else if text.trim()}
       <p class="muted">Dein getippter Entwurf wird mit den Fotos abgegeben.</p>
     {/if}
-    <PhotoPages bind:pages bind:preparing disabled={busy} />
+    <PhotoPages bind:pages bind:preparing disabled={busy} maxPages={task.limits.max_pages} />
   {/if}
   <button type="submit" class="primary block" disabled={!ready}>{busy ? 'Wird abgegeben …' : photosOnly ? 'Fotos abgeben' : 'Abgeben'}</button>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
