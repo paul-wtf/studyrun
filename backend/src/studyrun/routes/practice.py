@@ -306,7 +306,9 @@ async def get_exam_task(task_id: int, session: Session) -> PracticeTaskOut:
 async def list_task_answers(task_id: int, session: Session) -> list[AnswerSummaryOut]:
     await _task(session, task_id)
     answers = await session.scalars(
-        select(ExamAnswer).where(ExamAnswer.task_id == task_id).order_by(ExamAnswer.id.desc())
+        select(ExamAnswer)
+        .where(ExamAnswer.task_id == task_id, ExamAnswer.practice_exam_id.is_(None))
+        .order_by(ExamAnswer.id.desc())
     )
     return [
         AnswerSummaryOut(
@@ -396,16 +398,6 @@ def _check_answer(
         raise HTTPException(422, f"Höchstens {settings.answer_max_pages} Seiten pro Antwort.")
 
 
-async def _exam_for(session: AsyncSession, task: ExamTask) -> PracticeExam | None:
-    exams = await session.scalars(
-        select(PracticeExam)
-        .where(PracticeExam.blueprint_id == task.blueprint_id)
-        .order_by(PracticeExam.finished_at.is_(None).desc(), PracticeExam.id.desc())
-        .with_for_update()
-    )
-    return next((e for e in exams if any(entry["task_id"] == task.id for entry in e.entries)), None)
-
-
 _ANSWER_BODY = {
     "required": True,
     "content": {
@@ -437,19 +429,51 @@ async def submit_answer(
     text, lines, images = await _parse_answer(
         request, _spec(blueprint, task), task.payload, settings
     )
+    return await _store_answer(session, task, None, text, lines, images, now)
 
-    exam = await _exam_for(session, task)
-    if exam is not None:
-        if exam.finished_at is not None:
-            raise HTTPException(409, "Die Probeklausur ist bereits beendet.")
-        late = now > exam.deadline + ANSWER_GRACE if images else now >= exam.deadline
-        if late:
-            raise HTTPException(409, "Zeit abgelaufen")
-        await session.execute(
-            delete(ExamAnswer).where(
-                ExamAnswer.task_id == task.id, ExamAnswer.practice_exam_id == exam.id
-            )
+
+@router.post(
+    "/practice-exams/{exam_id}/tasks/{task_id}/answers",
+    status_code=202,
+    openapi_extra={"requestBody": _ANSWER_BODY},
+)
+async def submit_exam_answer(
+    exam_id: int,
+    task_id: int,
+    request: Request,
+    session: Session,
+    settings: AppSettings,
+    now: Now,
+) -> AnswerCreatedOut:
+    exam = await _get_exam(session, exam_id, lock=True)
+    if not any(entry["task_id"] == task_id for entry in exam.entries):
+        raise HTTPException(404, "Diese Aufgabe gehört nicht zu dieser Probeklausur.")
+    task, blueprint = await _task(session, task_id)
+    if exam.finished_at is not None:
+        raise HTTPException(409, "Die Probeklausur ist bereits beendet.")
+    text, lines, images = await _parse_answer(
+        request, _spec(blueprint, task), task.payload, settings
+    )
+    late = now > exam.deadline + ANSWER_GRACE if images else now >= exam.deadline
+    if late:
+        raise HTTPException(409, "Zeit abgelaufen")
+    await session.execute(
+        delete(ExamAnswer).where(
+            ExamAnswer.task_id == task.id, ExamAnswer.practice_exam_id == exam.id
         )
+    )
+    return await _store_answer(session, task, exam, text, lines, images, now)
+
+
+async def _store_answer(
+    session: AsyncSession,
+    task: ExamTask,
+    exam: PracticeExam | None,
+    text: str | None,
+    lines: list[str] | None,
+    images: list[tuple[str, bytes]],
+    now: datetime,
+) -> AnswerCreatedOut:
     answer = ExamAnswer(
         task_id=task.id,
         practice_exam_id=exam.id if exam is not None else None,

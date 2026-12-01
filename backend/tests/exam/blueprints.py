@@ -168,6 +168,7 @@ async def sample(
         ExamTask.blueprint_id == row.id,
         ExamTask.task_key == task_key,
         ExamTask.source == ExamTaskSource.sample,
+        ExamTask.handed_out_at.is_(None),
     )
     if alternative is not None:
         stmt = stmt.where(ExamTask.alternative == alternative)

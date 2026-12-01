@@ -341,6 +341,10 @@ async def test_unknown_answers_and_tasks_are_404(api, clock):
     assert (resp.status_code, resp.json()["detail"]) == (404, "Aufgabe nicht gefunden.")
 
 
+def _answers_url(exam: dict, entry: int) -> str:
+    return f"/api/practice-exams/{exam['id']}/tasks/{exam['entries'][entry]['task']['id']}/answers"
+
+
 async def test_a_practice_exam_runs_on_the_sample_tasks(api, clock, db_session, ready):
     client, _ = api
     subject, _ = ready
@@ -375,22 +379,17 @@ async def test_answers_in_a_practice_exam_replace_each_other_until_the_time_is_u
     client, _ = api
     subject, _ = ready
     exam = (await client.post(f"/api/subjects/{subject.id}/practice-exams")).json()
-    task_id = exam["entries"][1]["task"]["id"]
+    url = _answers_url(exam, 1)
+    photo = [("images", ("s.png", PNG, "image/png"))]
 
-    first = await client.post(f"/api/exam-tasks/{task_id}/answers", json={"text": "Entwurf"})
+    first = await client.post(url, json={"text": "Entwurf"})
     clock.now = NOW + timedelta(minutes=90)
-    typed = await client.post(f"/api/exam-tasks/{task_id}/answers", json={"text": "zu spät"})
-    typed_form = await client.post(
-        f"/api/exam-tasks/{task_id}/answers", files={"text": (None, "auch")}
-    )
+    typed = await client.post(url, json={"text": "zu spät"})
+    typed_form = await client.post(url, files={"text": (None, "auch")})
     clock.now = NOW + timedelta(minutes=105)
-    second = await client.post(
-        f"/api/exam-tasks/{task_id}/answers", files=[("images", ("s.png", PNG, "image/png"))]
-    )
+    second = await client.post(url, files=photo)
     clock.now = NOW + timedelta(minutes=105, seconds=1)
-    late = await client.post(
-        f"/api/exam-tasks/{task_id}/answers", files=[("images", ("s.png", PNG, "image/png"))]
-    )
+    late = await client.post(url, files=photo)
 
     assert (first.status_code, second.status_code) == (202, 202)
     for refused in (typed, typed_form, late):
@@ -409,10 +408,7 @@ async def test_finishing_a_practice_exam_grades_it_against_the_pass_mark(
     client, _ = api
     subject, _ = ready
     exam = (await client.post(f"/api/subjects/{subject.id}/practice-exams")).json()
-    task_id = exam["entries"][1]["task"]["id"]
-    answer = (
-        await client.post(f"/api/exam-tasks/{task_id}/answers", json={"text": "Bericht"})
-    ).json()
+    answer = (await client.post(_answers_url(exam, 1), json={"text": "Bericht"})).json()
 
     clock.now = NOW + timedelta(minutes=30)
     finished = await client.post(f"/api/practice-exams/{exam['id']}/finish")
@@ -459,13 +455,67 @@ async def test_a_task_of_a_finished_practice_exam_takes_no_more_answers(
     subject, _ = ready
     exam = (await client.post(f"/api/subjects/{subject.id}/practice-exams")).json()
     await client.post(f"/api/practice-exams/{exam['id']}/finish")
-    task_id = exam["entries"][1]["task"]["id"]
 
-    resp = await client.post(f"/api/exam-tasks/{task_id}/answers", json={"text": "nachher"})
+    resp = await client.post(_answers_url(exam, 1), json={"text": "nachher"})
 
     assert (resp.status_code, resp.json()["detail"]) == (
         409,
         "Die Probeklausur ist bereits beendet.",
+    )
+
+
+async def test_a_sample_stays_free_to_practise_around_the_first_practice_exam(
+    api, clock, db_session, ready
+):
+    client, _ = api
+    subject, _ = ready
+    practised = (await client.post(f"/api/subjects/{subject.id}/practice/b")).json()
+    before = await client.post(
+        f"/api/exam-tasks/{practised['id']}/answers", json={"text": "vorher"}
+    )
+    exam = (await client.post(f"/api/subjects/{subject.id}/practice-exams")).json()
+    exam_task = exam["entries"][1]["task"]["id"]
+    during = await client.post(
+        f"/api/exam-tasks/{practised['id']}/answers", json={"text": "nebenher"}
+    )
+    in_exam = await client.post(_answers_url(exam, 1), json={"text": "Klausur"})
+    await client.post(f"/api/practice-exams/{exam['id']}/finish")
+
+    after = await client.post(
+        f"/api/exam-tasks/{practised['id']}/answers", json={"text": "nachher"}
+    )
+
+    assert exam_task != practised["id"]
+    assert [r.status_code for r in (before, during, in_exam, after)] == [202, 202, 202, 202]
+    standalone = [before.json()["id"], during.json()["id"], after.json()["id"]]
+    for answer_id in standalone:
+        assert (await db_session.get(ExamAnswer, answer_id)).practice_exam_id is None
+    history = (await client.get(f"/api/exam-tasks/{practised['id']}/answers")).json()
+    assert [a["id"] for a in history] == standalone[::-1]
+    shown = (await client.get(f"/api/practice-exams/{exam['id']}")).json()
+    assert shown["entries"][1]["answer"]["id"] == in_exam.json()["id"]
+
+
+async def test_an_exam_answer_must_belong_to_the_exam(api, clock, db_session, ready):
+    client, _ = api
+    subject, row = ready
+    exam = (await client.post(f"/api/subjects/{subject.id}/practice-exams")).json()
+    outside = await sample(db_session, row, "b")
+
+    stranger = await client.post(
+        f"/api/practice-exams/{exam['id']}/tasks/{outside.id}/answers", json={"text": "x"}
+    )
+    unknown = await client.post(
+        f"/api/practice-exams/999/tasks/{outside.id}/answers", json={"text": "x"}
+    )
+
+    assert (stranger.status_code, stranger.json()["detail"]) == (
+        404,
+        "Diese Aufgabe gehört nicht zu dieser Probeklausur.",
+    )
+    assert (unknown.status_code, unknown.json()["detail"]) == (
+        404,
+        "Probeklausur nicht gefunden.",
     )
 
 

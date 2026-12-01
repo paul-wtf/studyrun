@@ -5,7 +5,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import ColumnElement, exists, select
+from sqlalchemy import ColumnElement, and_, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from studyrun.exam.generate import blueprint_task
@@ -44,10 +44,13 @@ def _of(blueprint_id: int, task_key: str) -> tuple[ColumnElement[bool], ColumnEl
     return (ExamTask.blueprint_id == blueprint_id, ExamTask.task_key == task_key)
 
 
-async def _exam_task_ids(session: AsyncSession, blueprint_id: int, *, open_only: bool) -> set[int]:
+# A practice exam works on copies of the samples (handed out on the exam's start), so that
+# its answers never share a task with standalone practice.
+_ORIGINAL_SAMPLE = and_(ExamTask.source == ExamTaskSource.sample, ExamTask.handed_out_at.is_(None))
+
+
+async def _exam_task_ids(session: AsyncSession, blueprint_id: int) -> set[int]:
     stmt = select(PracticeExam.entries).where(PracticeExam.blueprint_id == blueprint_id)
-    if open_only:
-        stmt = stmt.where(PracticeExam.finished_at.is_(None))
     return {entry["task_id"] for entries in await session.scalars(stmt) for entry in entries}
 
 
@@ -95,7 +98,7 @@ async def task_to_practise(
     rng: random.Random,
     now: datetime,
 ) -> ExamTask:
-    in_exams = await _exam_task_ids(session, blueprint.id, open_only=False)
+    in_exams = await _exam_task_ids(session, blueprint.id)
     unanswered = ~exists().where(ExamAnswer.task_id == ExamTask.id)
     handed_out = await session.scalars(
         select(ExamTask)
@@ -111,22 +114,14 @@ async def task_to_practise(
         if task.id not in in_exams:
             return task
 
-    in_open_exams = await _exam_task_ids(session, blueprint.id, open_only=True)
-    samples = [
-        task
-        for task in await session.scalars(
-            select(ExamTask)
-            .where(
-                *_of(blueprint.id, task_key),
-                ExamTask.source == ExamTaskSource.sample,
-                unanswered,
-            )
-            .order_by(ExamTask.id)
-        )
-        if task.id not in in_open_exams
-    ]
-    if samples:
-        return samples[0]
+    sample = await session.scalar(
+        select(ExamTask)
+        .where(*_of(blueprint.id, task_key), _ORIGINAL_SAMPLE, unanswered)
+        .order_by(ExamTask.id)
+        .limit(1)
+    )
+    if sample is not None:
+        return sample
 
     stock = await _stock(session, blueprint.id, task_key)
     if not stock:
@@ -149,9 +144,7 @@ async def task_to_practise(
 async def _samples(session: AsyncSession, blueprint_id: int, task_key: str) -> dict[str, ExamTask]:
     samples: dict[str, ExamTask] = {}
     for task in await session.scalars(
-        select(ExamTask)
-        .where(*_of(blueprint_id, task_key), ExamTask.source == ExamTaskSource.sample)
-        .order_by(ExamTask.id)
+        select(ExamTask).where(*_of(blueprint_id, task_key), _ORIGINAL_SAMPLE).order_by(ExamTask.id)
     ):
         samples.setdefault(task.alternative, task)
     return samples
@@ -168,7 +161,7 @@ async def start_practice_exam(
         select(exists().where(PracticeExam.blueprint_id == blueprint.id))
     )
     entries = []
-    from_stock: list[ExamTask] = []
+    handed_out: list[ExamTask] = []
     for spec in (stored_task(t) for t in blueprint.tasks):
         if first:
             choices = await _samples(session, blueprint.id, spec.key)
@@ -182,10 +175,21 @@ async def start_practice_exam(
             raise Unavailable(f"Aufgabe „{spec.title}“: {reason}")
         alternative = rng.choice(sorted(choices))
         task = choices[alternative]
-        if not first:
-            from_stock.append(task)
+        if first:
+            task = ExamTask(
+                blueprint_id=task.blueprint_id,
+                task_key=task.task_key,
+                alternative=task.alternative,
+                source=ExamTaskSource.sample,
+                status=ExamTaskStatus.ready,
+                payload=task.payload,
+                created_at=now,
+            )
+            session.add(task)
+            await session.flush()
+        handed_out.append(task)
         entries.append({"task_key": spec.key, "alternative": alternative, "task_id": task.id})
-    for task in from_stock:
+    for task in handed_out:
         task.handed_out_at = now
     assert blueprint.duration_minutes is not None
     exam = PracticeExam(

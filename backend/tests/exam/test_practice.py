@@ -28,6 +28,8 @@ from studyrun.exam.practice import (
 from studyrun.models.db import (
     ExamAnswer,
     ExamAnswerStatus,
+    ExamTask,
+    ExamTaskSource,
     ExamTaskStatus,
     PracticeExam,
 )
@@ -168,11 +170,18 @@ async def test_a_new_practice_exam_starts_with_the_sample_tasks(db_session):
 
     exam = await start_practice_exam(db_session, subject, row, random.Random(3), NOW)
 
-    a, b = await sample(db_session, row, "a"), await sample(db_session, row, "b")
-    assert exam.entries == [
-        {"task_key": "a", "alternative": "a1", "task_id": a.id},
-        {"task_key": "b", "alternative": "b1", "task_id": b.id},
-    ]
+    originals = [await sample(db_session, row, "a"), await sample(db_session, row, "b")]
+    copies = [await db_session.get(ExamTask, entry["task_id"]) for entry in exam.entries]
+    assert [(e["task_key"], e["alternative"]) for e in exam.entries] == [("a", "a1"), ("b", "b1")]
+    for original, copy in zip(originals, copies, strict=True):
+        assert copy.id != original.id
+        assert (copy.task_key, copy.alternative, copy.source, copy.payload) == (
+            original.task_key,
+            original.alternative,
+            ExamTaskSource.sample,
+            original.payload,
+        )
+        assert (copy.handed_out_at, original.handed_out_at) == (NOW, None)
     assert (exam.started_at, exam.deadline) == (NOW, NOW + timedelta(minutes=90))
     assert (exam.subject_id, exam.blueprint_id, exam.pass_mark) == (subject.id, row.id, 60)
     assert exam.finished_at is None
@@ -215,7 +224,7 @@ async def test_a_practice_exam_without_stock_for_a_task_names_it(db_session):
 async def test_finishing_scores_missing_answers_with_zero(db_session):
     subject, row = await _setup(db_session)
     exam = await start_practice_exam(db_session, subject, row, random.Random(1), NOW)
-    a = await sample(db_session, row, "a")
+    a = await db_session.get(ExamTask, exam.entries[0]["task_id"])
     written = await make_answer(db_session, a, lines=["x", "y"], practice_exam_id=exam.id)
 
     await finish_practice_exam(db_session, exam, NOW + timedelta(minutes=10))
@@ -251,14 +260,18 @@ async def test_finishing_twice_changes_nothing(db_session):
     assert count == 2
 
 
-async def test_a_sample_in_an_open_exam_is_not_handed_out_for_practice(db_session):
+async def test_the_exam_copy_of_a_sample_is_never_handed_out_for_practice(db_session):
     subject, row = await _setup(db_session)
-    await start_practice_exam(db_session, subject, row, random.Random(1), NOW)
-    stock = await make_generated(db_session, row, "b", "b1")
+    exam = await start_practice_exam(db_session, subject, row, random.Random(1), NOW)
+    await make_generated(db_session, row, "b", "b1")
 
-    task = await task_to_practise(db_session, row, "b", random.Random(1), NOW)
+    while_open = await task_to_practise(db_session, row, "b", random.Random(1), NOW)
+    await make_answer(db_session, while_open, text="Bericht")
+    await finish_practice_exam(db_session, exam, NOW)
+    stock = await task_to_practise(db_session, row, "b", random.Random(1), NOW)
 
-    assert task.id == stock.id
+    assert while_open.id == (await sample(db_session, row, "b")).id
+    assert stock.source == ExamTaskSource.generated
 
 
 TODAY = date(2026, 12, 1)
