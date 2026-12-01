@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/svelte';
-import Page from './+page.svelte';
+import userEvent from '@testing-library/user-event';
 import { mockApi } from '#lib/test/mockApi.ts';
 import { planEntry } from '#lib/test/planFixtures.ts';
+
+const nav = vi.hoisted(() => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => nav);
+
+import Page from './+page.svelte';
 
 const COSTS = {
   today: { total: 0.12, by_feature: { generate: 0, verify: 0, grade: 0.1, tutor: 0.02 } },
@@ -24,7 +29,8 @@ const BASE = {
   'GET /api/runs/current': { run: null },
   'GET /api/runs/open': [],
   'GET /api/plan': EMPTY_PLAN,
-  'GET /api/progress': PROGRESS
+  'GET /api/progress': PROGRESS,
+  'GET /api/practice/next': []
 };
 
 describe('home', () => {
@@ -32,6 +38,7 @@ describe('home', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    nav.goto.mockReset();
   });
 
   it('offers to start a run and shows the spend', async () => {
@@ -212,5 +219,62 @@ describe('home', () => {
     render(Page);
     expect(await screen.findByRole('link', { name: 'Run starten' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Offene Fach-Runs' })).not.toBeInTheDocument();
+  });
+
+  const NEXT = [
+    { subject_id: 1, subject_name: 'Deutsch', task_key: 'b', task_title: 'Bericht oder Stellungnahme', kind: 'written', points: 30, never_tried: true, share: null, sitting: '2027-01-20' },
+    { subject_id: 2, subject_name: 'Rechnungswesen', task_key: 'a', task_title: 'Buchungssätze', kind: 'written', points: 20, never_tried: false, share: 0.62, sitting: '2027-02-10' }
+  ];
+
+  it('recommends exam training per subject and opens the task', async () => {
+    const { calls } = mockApi({ ...BASE, 'GET /api/practice/next': NEXT, 'POST /api/subjects/2/practice/a': { id: 77 } });
+    render(Page);
+    const card = await screen.findByRole('region', { name: 'Prüfungstraining' });
+    const rows = within(card).getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('Deutsch');
+    expect(rows[0]).toHaveTextContent('Bericht oder Stellungnahme');
+    expect(rows[0]).toHaveTextContent('noch nie geübt');
+    expect(rows[1]).toHaveTextContent('zuletzt 62 %');
+    await userEvent.click(within(rows[1]).getByRole('button', { name: 'Üben: Buchungssätze (Rechnungswesen)' }));
+    await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/practice/77'));
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual(['/api/subjects/2/practice/a']);
+  });
+
+  it('says why a recommended task cannot be practised yet', async () => {
+    mockApi({
+      ...BASE,
+      'GET /api/practice/next': NEXT.slice(0, 1),
+      'POST /api/subjects/1/practice/b': new Response(JSON.stringify({ detail: 'Die nächste Variante wird gerade erzeugt.' }), {
+        status: 409,
+        headers: { 'content-type': 'application/json' }
+      })
+    });
+    render(Page);
+    const card = await screen.findByRole('region', { name: 'Prüfungstraining' });
+    await userEvent.click(within(card).getByRole('button', { name: /^Üben/ }));
+    expect(await within(card).findByRole('alert')).toHaveTextContent('Die nächste Variante wird gerade erzeugt.');
+    expect(nav.goto).not.toHaveBeenCalled();
+  });
+
+  it('leaves out exam training when nothing is recommended', async () => {
+    mockApi({ ...BASE });
+    render(Page);
+    expect(await screen.findByRole('link', { name: 'Run starten' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Prüfungstraining' })).not.toBeInTheDocument();
+  });
+
+  it('counts exam spend against its own budget', async () => {
+    mockApi({
+      ...BASE,
+      'GET /api/costs': {
+        today: { total: 0.9, by_feature: { generate: 0, verify: 0, grade: 0.1, tutor: 0, exam: 0.3, exam_build: 0.5 } },
+        cap_today: 0.5,
+        exam_budget_today: 2
+      }
+    });
+    render(Page);
+    expect(await screen.findByText('Prüfungstraining heute: 0,30 von 2,00 $')).toBeInTheDocument();
+    expect(screen.getByText('Erzeugung heute: 0,50 $')).toBeInTheDocument();
+    expect(screen.getByText('Bewertung heute: 0,10 von 0,50 $')).toBeInTheDocument();
   });
 });

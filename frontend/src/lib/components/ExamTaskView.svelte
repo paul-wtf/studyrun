@@ -3,6 +3,7 @@
   import { points } from '#lib/format.ts';
 
   let { task }: { task: PracticeTask } = $props();
+  const uid = $props.id();
 
   const paragraphs = (text: string) => text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
 </script>
@@ -25,8 +26,8 @@
 </section>
 
 {#if task.material.trim()}
-  <section class="card material" aria-labelledby="material-title">
-    <h2 id="material-title">Material</h2>
+  <section class="card material" aria-labelledby="{uid}-material">
+    <h2 id="{uid}-material">Material</h2>
     {#each paragraphs(task.material) as p, i (i)}<p>{p}</p>{/each}
   </section>
 {/if}

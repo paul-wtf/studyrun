@@ -3,6 +3,7 @@
   import { points } from '#lib/format.ts';
 
   let { answer, result }: { answer: ExamAnswer; result: NonNullable<ExamAnswer['result']> } = $props();
+  const uid = $props.id();
 
   const KIND: Record<MarkedErrorKind, string> = {
     spelling: 'Rechtschreibung',
@@ -15,8 +16,8 @@
   const share = $derived(result.max_points > 0 ? result.points / result.max_points : 0);
 </script>
 
-<section class="card stack" aria-labelledby="result-title">
-  <h2 id="result-title">Bewertung</h2>
+<section class="card stack" aria-labelledby="{uid}-title">
+  <h2 id="{uid}-title">Bewertung</h2>
   <p class="total">{points(result.points)} / {points(result.max_points)} Punkte</p>
   <div class="bar" aria-hidden="true"><span style:width="{Math.round(share * 100)}%"></span></div>
   {#if result.feedback}<p class="feedback">{result.feedback}</p>{/if}

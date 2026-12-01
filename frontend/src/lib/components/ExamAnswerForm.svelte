@@ -4,8 +4,13 @@
   import type { ExamAnswerCreated, ExamAnswerIn, PracticeTask } from '#lib/api/models.ts';
   import PhotoPages, { type PhotoPage } from './PhotoPages.svelte';
 
-  let { task, onsubmitted }: { task: PracticeTask; onsubmitted: (created: ExamAnswerCreated) => void | Promise<void> } = $props();
+  let {
+    task,
+    onsubmitted,
+    photosOnly = false
+  }: { task: PracticeTask; onsubmitted: (created: ExamAnswerCreated) => void | Promise<void>; photosOnly?: boolean } = $props();
 
+  const uid = $props.id();
   const start = untrack(() => task);
   let text = $state('');
   let lines = $state((start.lines ?? []).map((l) => l.text));
@@ -15,13 +20,13 @@
   let error = $state('');
 
   const byLine = $derived(task.kind === 'error_text');
-  const ready = $derived(!busy && !preparing && (byLine || text.trim() !== '' || pages.length > 0));
+  const ready = $derived(!busy && !preparing && (byLine || (!photosOnly && text.trim() !== '') || pages.length > 0));
 
   function body(): ExamAnswerIn | FormData {
     if (byLine) return { lines: $state.snapshot(lines) };
     if (!pages.length) return { text };
     const form = new FormData();
-    form.append('text', text);
+    if (!photosOnly) form.append('text', text);
     pages.forEach((p, i) => form.append('images', p.blob, `seite-${i + 1}.jpg`));
     return form;
   }
@@ -50,21 +55,23 @@
       {#each task.lines ?? [] as line, i (i)}
         <li>
           <div class="head">
-            <label for="line-{i}">Zeile {i + 1}</label>
+            <label for="{uid}-line-{i}">Zeile {i + 1}</label>
             <span class="chip" class:clean={line.errors === 0}>{errors(line.errors)}</span>
           </div>
-          <textarea id="line-{i}" rows="2" spellcheck="false" disabled={busy} bind:value={lines[i]}></textarea>
+          <textarea id="{uid}-line-{i}" rows="2" spellcheck="false" disabled={busy} bind:value={lines[i]}></textarea>
         </li>
       {/each}
     </ol>
   {:else}
-    <label>
-      Antwort
-      <textarea bind:value={text} disabled={busy} rows="12" placeholder="Tippe deine Antwort oder fotografiere deine handschriftlichen Seiten."></textarea>
-    </label>
+    {#if !photosOnly}
+      <label>
+        Antwort
+        <textarea bind:value={text} disabled={busy} rows="12" placeholder="Tippe deine Antwort oder fotografiere deine handschriftlichen Seiten."></textarea>
+      </label>
+    {/if}
     <PhotoPages bind:pages bind:preparing disabled={busy} />
   {/if}
-  <button type="submit" class="primary block" disabled={!ready}>{busy ? 'Wird abgegeben …' : 'Abgeben'}</button>
+  <button type="submit" class="primary block" disabled={!ready}>{busy ? 'Wird abgegeben …' : photosOnly ? 'Fotos abgeben' : 'Abgeben'}</button>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 </form>
 

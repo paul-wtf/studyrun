@@ -2,12 +2,12 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { api, ApiError, errorText, SessionExpiredError } from '#lib/api/client.ts';
-  import type { Blueprint, BlueprintTask, PracticeTask } from '#lib/api/models.ts';
+  import type { Blueprint, BlueprintTask, PracticeExam, PracticeExamSummary, PracticeTask } from '#lib/api/models.ts';
   import { points } from '#lib/format.ts';
 
   const POLL_MS = 3_000;
 
-  let { subjectId }: { subjectId: number } = $props();
+  let { subjectId, openExamId = null }: { subjectId: number; openExamId?: number | null } = $props();
 
   let blueprint = $state<Blueprint | null>(null);
   let loaded = $state(false);
@@ -22,6 +22,8 @@
   let busy = $state(false);
   let picking = $state<string | null>(null);
   let taskErrors = $state<Record<string, string>>({});
+  let starting = $state(false);
+  let examError = $state('');
   let timer: ReturnType<typeof setTimeout> | undefined;
   let alive = true;
 
@@ -99,6 +101,27 @@
       taskErrors = { ...taskErrors, [task.key]: errorText(e) + later };
     } finally {
       picking = null;
+    }
+  }
+
+  async function startExam() {
+    starting = true;
+    examError = '';
+    try {
+      const exam = await api.post<PracticeExam>(`/api/subjects/${subjectId}/practice-exams`);
+      await goto(`/exam/${exam.id}`);
+    } catch (e) {
+      if (e instanceof SessionExpiredError) return;
+      if (e instanceof ApiError && e.status === 409) {
+        const running = await api
+          .get<PracticeExamSummary[]>(`/api/subjects/${subjectId}/practice-exams`)
+          .then((all) => all.find((x) => x.finished_at === null))
+          .catch(() => undefined);
+        if (running) return void (await goto(`/exam/${running.id}`));
+        examError = `${errorText(e)} Versuch es später noch einmal.`;
+      } else examError = errorText(e);
+    } finally {
+      starting = false;
     }
   }
 
@@ -180,6 +203,18 @@
           </li>
         {/each}
       </ul>
+      <div class="exam stack">
+        {#if openExamId !== null}
+          <a class="btn block" href="/exam/{openExamId}">Weiter zur Probeklausur</a>
+        {:else}
+          <button type="button" class="block" disabled={starting} onclick={startExam}>{starting ? 'Wird gestartet …' : 'Probeklausur starten'}</button>
+          <p class="muted">
+            {blueprint.tasks.length}
+            {blueprint.tasks.length === 1 ? 'Aufgabe' : 'Aufgaben'}{blueprint.duration_minutes != null ? ` in ${blueprint.duration_minutes} Minuten` : ''}, bewertet erst nach der Abgabe.
+          </p>
+        {/if}
+        {#if examError}<p class="error" role="alert">{examError}</p>{/if}
+      </div>
     {/if}
     <details bind:open={replacing}>
       <summary>Andere Musterklausur hochladen</summary>
@@ -200,5 +235,6 @@
   .what { display: flex; flex-direction: column; gap: 0.1rem; flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
   .task button { min-height: 44px; padding: 0.4rem 1rem; }
   .tasks .error { margin-top: 0.4rem; }
+  .exam { border-top: 1px solid var(--surface0); padding-top: 0.75rem; }
   details > p { margin: 0 0 0.75rem; }
 </style>

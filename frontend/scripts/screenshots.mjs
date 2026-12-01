@@ -54,12 +54,14 @@ const chapters = [
 ];
 
 const costs = {
-  today: { total: 0.42, by_feature: { generate: 0.18, verify: 0.06, grade: 0.15, tutor: 0.03 } },
-  month: { total: 7.9, by_feature: { generate: 4.1, verify: 1.2, grade: 2.3, tutor: 0.3 } },
+  today: { total: 0.97, by_feature: { generate: 0.18, verify: 0.06, grade: 0.15, tutor: 0.03, exam_build: 0.21, exam: 0.34 } },
+  month: { total: 10.6, by_feature: { generate: 4.1, verify: 1.2, grade: 2.3, tutor: 0.3, exam_build: 1.4, exam: 1.3 } },
   cap_today: 1,
   remaining_today: 0.82,
   generation_budget_today: 0.5,
-  generation_remaining_today: 0.26
+  generation_remaining_today: 0.05,
+  exam_budget_today: 2,
+  exam_remaining_today: 1.66
 };
 
 const flags = [
@@ -308,6 +310,68 @@ const examResult = {
 const examExpected = 'Einleitung mit Ort, Zeit und Anlass (Anwohnerversammlung am Dienstagabend, Aula der Gesamtschule, rund 180 Teilnehmende).\n\nHauptteil: Pläne der Stadt (Bibliothek mit Lesecafé, 4,2 Mio. Euro), Gegenposition der Bürgerinitiative (Markt erhalten, Sanierung günstiger).\n\nSchluss: Entscheidung frühestens im März, Prüfung einer gemeinsamen Nutzung.';
 const pageSvg = (n) => `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800"><rect width="600" height="800" fill="#f4f1ea"/>${Array.from({ length: 18 }, (_, i) => `<path d="M60 ${110 + i * 36} q ${120 + ((i * 37) % 90)} -6 ${440 - ((i * 53) % 160)} 0" stroke="#33415c" stroke-width="3" fill="none"/>`).join('')}<text x="520" y="770" font-size="28" fill="#33415c">${n}</text></svg>`;
 
+const articleTask = examTask({
+  id: 9, task_key: 'b', title: 'Zeitungsbericht auswerten', source: 'sample', points: 15, suggested_minutes: 30, intro: '',
+  instructions: 'Fasse die Positionen von Stadt und Bürgerinitiative in eigenen Worten zusammen und nenne je ein Argument.',
+  criteria: [{ criterion: 'Positionen richtig wiedergegeben', points: 9 }, { criterion: 'Eigene Worte, klare Sprache', points: 6 }],
+  alternative: { key: 'b', title: 'Zeitungsbericht auswerten' }
+});
+const examTasks = [errorExamTask, articleTask, examTask()];
+const summaryAnswer = 'Die Stadt will die Halle zur Bibliothek umbauen, weil sie meist leer steht. Die Bürgerinitiative will den Markt zurück und hält eine Sanierung für viel günstiger.';
+const practiceExam = (extra = {}) => ({
+  id: 30, subject_id: 1, started_at: minutes(-73), deadline: minutes(47), answers_until: minutes(62), finished_at: null,
+  expired: false, grading: false, pass_mark: 50, points: null, max_points: null, passed: null,
+  entries: [
+    { task: errorExamTask, answer: null },
+    { task: articleTask, answer: examAnswer({ id: 71, task_id: 9, practice_exam_id: 30, text: summaryAnswer, created_at: minutes(-31) }) },
+    { task: examTask(), answer: null }
+  ],
+  ...extra
+});
+const gradedResult = (task, awarded, feedback) => ({
+  criteria: task.criteria.map((c, i) => ({ criterion: c.criterion, max: c.points, awarded: awarded[i], comment: '' })),
+  points: awarded.reduce((a, b) => a + b, 0), max_points: task.points, marked_errors: [], transcript: null, feedback, known_errors: null
+});
+const finishedExam = (awarded, extra = {}) => {
+  const total = awarded.flat().reduce((a, b) => a + b, 0);
+  return practiceExam({
+    finished_at: minutes(-2), points: total, max_points: 50, passed: total >= 25,
+    entries: examTasks.map((task, i) => ({
+      task,
+      answer: examAnswer({
+        id: 70 + i, task_id: task.id, practice_exam_id: 30, status: 'graded', created_at: minutes(-20 + i),
+        text: i === 0 ? null : i === 1 ? summaryAnswer : null, lines: i === 0 ? task.lines.map((l) => l.text.replace('wolten', 'wollten')) : null,
+        pages: i === 2 ? 2 : 0,
+        result: i === 2 ? { ...examResult, points: awarded[2].reduce((a, b) => a + b, 0), criteria: examResult.criteria.map((c, j) => ({ ...c, awarded: awarded[2][j] })) } : gradedResult(task, awarded[i], i === 0 ? 'Zwei von vier Fehlern gefunden.' : 'Beide Positionen stimmen, das Argument der Stadt fehlt.'),
+        expected: i === 2 ? examExpected : 'Siehe Musterlösung.'
+      })
+    })),
+    ...extra
+  });
+};
+const examPassed = finishedExam([[5], [7, 5], [7.5, 6, 5.5]]);
+const examFailed = finishedExam([[2.5], [4, 3], [5, 3.5, 2]]);
+const examGrading = finishedExam([[5], [7, 5], [7.5, 6, 5.5]], { points: null, max_points: null, passed: null, grading: true });
+examGrading.entries = examGrading.entries.map((e, i) => (i === 2 ? { ...e, answer: { ...e.answer, status: 'grading', result: null, expected: null } } : e));
+const examHistory = [
+  { id: 33, started_at: minutes(-30), deadline: minutes(90), finished_at: null, points: null, max_points: null, passed: null },
+  { id: 31, started_at: '2026-11-20T17:05:00Z', deadline: '2026-11-20T19:05:00Z', finished_at: '2026-11-20T18:58:00Z', points: 31.5, max_points: 50, passed: true },
+  { id: 29, started_at: '2026-11-13T16:30:00Z', deadline: '2026-11-13T18:30:00Z', finished_at: '2026-11-13T18:30:00Z', points: 19, max_points: 50, passed: false }
+];
+const training = [
+  { subject_id: 1, subject_name: subjects[0].name, task_key: 'c', task_title: 'Bericht oder Stellungnahme', kind: 'written', points: 25, never_tried: true, share: null, sitting: '2026-12-20' },
+  { subject_id: 2, subject_name: subjects[1].name, task_key: 'a', task_title: 'Häufigkeitstabelle auswerten', kind: 'written', points: 20, never_tried: false, share: 0.55, sitting: '2026-12-20' }
+];
+
+function practiceExams(method, path) {
+  if (method === 'GET' && path === '/api/practice/next') return json(current.training ?? []);
+  if (method === 'GET' && path === '/api/subjects/1/practice-exams') return json(current.examHistory ?? []);
+  if (!current.practiceExam) return undefined;
+  if (method === 'GET' && path === '/api/practice-exams/30') return json(current.practiceExam);
+  if (method === 'POST' && path === '/api/practice-exams/30/finish') return json(examGrading);
+  return undefined;
+}
+
 function exam(method, path) {
   if (method === 'GET' && path === '/api/subjects/1/blueprint') return current.blueprint ? json(current.blueprint) : undefined;
   if (method === 'POST' && /^\/api\/subjects\/1\/practice\/\w+$/.test(path)) return json(examTask());
@@ -318,8 +382,6 @@ function exam(method, path) {
   }
   if (method === 'POST' && path === `/api/exam-tasks/${current.task.id}/answers`) return json({ id: 50, status: 'submitted' }, 202);
   if (method === 'GET' && path === '/api/exam-answers/50') return json(current.answer);
-  const image = /^\/api\/exam-answers\/50\/images\/(\d+)$/.exec(path);
-  if (image) return { status: 200, raw: pageSvg(image[1]), type: 'image/svg+xml' };
   return undefined;
 }
 
@@ -351,7 +413,9 @@ const addPhotos = (count) => async (page) => {
 };
 
 function base(method, path) {
-  const practice = exam(method, path);
+  const image = /^\/api\/exam-answers\/\d+\/images\/(\d+)$/.exec(path);
+  if (image) return { status: 200, raw: pageSvg(image[1]), type: 'image/svg+xml' };
+  const practice = practiceExams(method, path) ?? exam(method, path);
   if (practice) return practice;
   if (method === 'GET' && path === '/api/modules') return json(modules);
   if (method === 'GET' && path === '/api/costs') return json(costs);
@@ -483,6 +547,41 @@ const SCENARIOS = [
     }),
     wait: 'text=2,5 / 10 Punkte'
   },
+  { name: 'exam-running', path: '/exam/30', practiceExam: practiceExam(), wait: '[role=timer]' },
+  {
+    name: 'exam-running-form', path: '/exam/30', practiceExam: practiceExam(), ready: '[role=timer]',
+    act: async (page) => {
+      const task = page.getByRole('region', { name: 'Aufgabe 2: Zeitungsbericht auswerten' });
+      await task.getByText('Abgegeben', { exact: true }).scrollIntoViewIfNeeded();
+      await page.evaluate(() => window.scrollBy(0, 200));
+    },
+    wait: 'text=Abgegeben'
+  },
+  { name: 'exam-low-time', path: '/exam/30', practiceExam: practiceExam({ deadline: minutes(3.5), answers_until: minutes(18.5) }), wait: '[role=timer]' },
+  { name: 'exam-grace', path: '/exam/30', practiceExam: practiceExam({ deadline: minutes(-4), answers_until: minutes(11), expired: true }), wait: 'text=Die Zeit ist um' },
+  {
+    name: 'exam-grace-photos', path: '/exam/30', practiceExam: practiceExam({ deadline: minutes(-4), answers_until: minutes(11), expired: true }), ready: 'text=Die Zeit ist um',
+    act: async (page) => {
+      await page.getByRole('region', { name: 'Aufgabe 3: Bericht oder Stellungnahme' }).getByRole('button', { name: 'Fotos abgeben' }).scrollIntoViewIfNeeded();
+    },
+    wait: 'text=Fotos abgeben'
+  },
+  {
+    name: 'exam-confirm', path: '/exam/30', practiceExam: practiceExam(), ready: '[role=timer]',
+    act: (page) => page.getByRole('button', { name: 'Probeklausur abgeben' }).click(), wait: 'text=Jetzt abgeben'
+  },
+  { name: 'exam-grading', path: '/exam/30', practiceExam: examGrading, wait: 'text=Wird bewertet' },
+  { name: 'exam-passed', path: '/exam/30', practiceExam: examPassed, wait: 'text=Bestanden' },
+  { name: 'exam-failed', path: '/exam/30', practiceExam: examFailed, wait: 'text=Nicht bestanden' },
+  {
+    name: 'subject-exams', path: '/subjects/1', blueprint: blueprint(), examHistory, ready: 'text=Weiter zur Probeklausur',
+    act: (page) => page.getByRole('link', { name: 'Weiter zur Probeklausur' }).scrollIntoViewIfNeeded(), wait: 'text=Weiter zur Probeklausur'
+  },
+  {
+    name: 'subject-exams-history', path: '/subjects/1', blueprint: blueprint(), examHistory: examHistory.slice(1), ready: 'text=Probeklausur starten',
+    act: (page) => page.getByRole('region', { name: 'Probeklausuren' }).scrollIntoViewIfNeeded(), wait: 'text=Probeklausuren'
+  },
+  { name: 'home-training', path: '/', training, wait: 'text=Prüfungstraining' },
   { name: 'subject-open', path: '/subjects/1', subjectRun: true, openMock: true, wait: 'text=Auswertung abschließen' },
   { name: 'subject-results', path: '/subjects/7', wait: 'text=Prüfungsversuche' },
   { name: 'subject-attempts', path: '/subjects/6', wait: 'text=Verwerfen' },
@@ -525,6 +624,7 @@ let runCalls = 0;
 
 function api(method, path) {
   if (current.expired) return { status: 401, body: { detail: 'unauthorized' } };
+  if (path.startsWith('/api/practice-exams/')) return practiceExams(method, path) ?? json({ detail: 'Probeklausur nicht gefunden.' }, 404);
   if (method === 'POST' && path === '/api/runs') {
     const runs = current.runs ?? [run(mc(0))];
     return json(runs[Math.min(runCalls++, runs.length - 1)]);

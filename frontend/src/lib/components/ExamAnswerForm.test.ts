@@ -114,4 +114,27 @@ describe('ExamAnswerForm', () => {
     await vi.waitFor(() => expect(onsubmitted).toHaveBeenCalled());
     expect(calls[0].body).toEqual({ lines: ['Der Verein hatte vielleicht zu wenig Stühle.', 'Alle Gäste waren zufrieden.'] });
   });
+
+  it('takes only photos when typing is over', async () => {
+    const onsubmitted = vi.fn();
+    const { fetchMock } = mockApi({ 'POST /api/exam-tasks/7/answers': () => json(202, { id: 53, status: 'submitted' }) });
+    render(ExamAnswerForm, { task: writtenTask(), onsubmitted, photosOnly: true });
+    expect(screen.queryByRole('textbox', { name: 'Antwort' })).not.toBeInTheDocument();
+    const send = screen.getByRole('button', { name: 'Fotos abgeben' });
+    expect(send).toBeDisabled();
+    await userEvent.upload(screen.getByLabelText('Fotos hinzufügen'), [photo('a.jpg')]);
+    await vi.waitFor(() => expect(send).toBeEnabled());
+    await userEvent.click(send);
+    const form = await sentForm(fetchMock);
+    expect(form.getAll('images')).toHaveLength(1);
+    expect(form.has('text')).toBe(false);
+  });
+
+  it('gives each form its own line ids', () => {
+    const { container } = render(ExamAnswerForm, { task: errorTask(), onsubmitted: vi.fn() });
+    render(ExamAnswerForm, { task: errorTask({ id: 9 }), onsubmitted: vi.fn() });
+    const ids = [...document.querySelectorAll('textarea')].map((t) => t.id);
+    expect(new Set(ids).size).toBe(4);
+    expect(container.querySelector('label')?.getAttribute('for')).toBe(container.querySelector('textarea')?.id);
+  });
 });

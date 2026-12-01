@@ -1,4 +1,39 @@
-import type { Blueprint, ExamAnswer, ExamResult, PracticeTask } from '#lib/api/models.ts';
+import type { Blueprint, ExamAnswer, ExamResult, PracticeExam, PracticeExamSummary, PracticeTask } from '#lib/api/models.ts';
+
+export function practiceExam(extra: Partial<PracticeExam> = {}): PracticeExam {
+  return {
+    id: 30,
+    subject_id: 1,
+    started_at: '2026-12-01T09:00:00Z',
+    deadline: '2026-12-01T11:00:00Z',
+    answers_until: '2026-12-01T11:15:00Z',
+    finished_at: null,
+    expired: false,
+    grading: false,
+    pass_mark: 50,
+    points: null,
+    max_points: null,
+    passed: null,
+    entries: [
+      { task: errorTask({ id: 8 }), answer: null },
+      { task: writtenTask({ id: 7 }), answer: null }
+    ],
+    ...extra
+  };
+}
+
+export function examSummary(extra: Partial<PracticeExamSummary> = {}): PracticeExamSummary {
+  return {
+    id: 30,
+    started_at: '2026-12-01T09:00:00Z',
+    deadline: '2026-12-01T11:00:00Z',
+    finished_at: '2026-12-01T10:40:00Z',
+    points: 28.5,
+    max_points: 40,
+    passed: true,
+    ...extra
+  };
+}
 
 export function blueprint(extra: Partial<Blueprint> = {}): Blueprint {
   return {

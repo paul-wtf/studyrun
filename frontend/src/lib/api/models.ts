@@ -65,5 +65,8 @@ export type ExamAnswerCreated = S['AnswerCreatedOut'];
 export type ExamAnswerStatus = S['ExamAnswerStatus'];
 export type ExamResult = S['ResultOut'];
 export type MarkedErrorKind = S['MarkedErrorOut']['kind'];
+export type PracticeExam = S['PracticeExamOut'];
+export type PracticeExamSummary = S['PracticeExamSummaryOut'];
+export type PracticeNext = S['PracticeNextOut'];
 export type ExamAnswerIn =
   operations['submit_answer_api_exam_tasks__task_id__answers_post']['requestBody']['content']['application/json'];

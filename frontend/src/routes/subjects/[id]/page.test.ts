@@ -3,7 +3,7 @@ import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { mockApi } from '#lib/test/mockApi.ts';
 import { planEntry, subject } from '#lib/test/planFixtures.ts';
-import { blueprint } from '#lib/test/examFixtures.ts';
+import { blueprint, examSummary } from '#lib/test/examFixtures.ts';
 
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/state', () => ({ page: { params: { id: '1' } } }));
@@ -29,6 +29,7 @@ function routes(extra: Record<string, unknown> = {}, s = subject({ module_ids: [
     'GET /api/runs/current?subject_id=1': { run: null },
     'GET /api/subjects/1/mocks': [],
     'GET /api/subjects/1/blueprint': blueprint(),
+    'GET /api/subjects/1/practice-exams': [],
     ...extra
   };
 }
@@ -154,6 +155,26 @@ describe('subject page', () => {
     expect(within(rows[0]).getByText('64 %')).toBeInTheDocument();
     expect(within(rows[0]).getByText('Bestanden')).toBeInTheDocument();
     expect(within(rows[1]).getByText('Nicht bestanden')).toBeInTheDocument();
+  });
+
+  it('lists past practice exams with points and result', async () => {
+    const past = [
+      examSummary({ id: 33, started_at: '2026-12-01T09:00:00Z', finished_at: null, points: null, max_points: null, passed: null }),
+      examSummary({ id: 32, finished_at: '2026-11-30T10:00:00Z', points: null, max_points: null, passed: null }),
+      examSummary({ id: 31, points: 28.5, max_points: 40, passed: true }),
+      examSummary({ id: 30, points: 12, max_points: 40, passed: false })
+    ];
+    mockApi(routes({ 'GET /api/subjects/1/practice-exams': past }));
+    render(Page);
+    const history = await screen.findByRole('region', { name: 'Probeklausuren' });
+    const rows = within(history).getAllByRole('listitem');
+    expect(within(rows[0]).getByRole('link')).toHaveAttribute('href', '/exam/33');
+    expect(within(rows[0]).getByText('läuft')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('wird bewertet')).toBeInTheDocument();
+    expect(within(rows[2]).getByText('28,5 / 40 Punkte')).toBeInTheDocument();
+    expect(within(rows[2]).getByText('Bestanden')).toBeInTheDocument();
+    expect(within(rows[3]).getByText('Nicht bestanden')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Weiter zur Probeklausur' })).toHaveAttribute('href', '/exam/33');
   });
 
   it('discards a planned attempt whose sitting is past', async () => {

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { mockApi } from '#lib/test/mockApi.ts';
-import { blueprint, writtenTask } from '#lib/test/examFixtures.ts';
+import { blueprint, examSummary, practiceExam, writtenTask } from '#lib/test/examFixtures.ts';
 
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
@@ -120,6 +120,48 @@ describe('BlueprintCard', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Aufgabe üben: Bericht oder Stellungnahme' }));
     await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/practice/7'));
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+
+  it('starts a practice exam and opens it', async () => {
+    const { calls } = mockApi({
+      'GET /api/subjects/1/blueprint': blueprint(),
+      'POST /api/subjects/1/practice-exams': () => json(201, practiceExam({ id: 31 }))
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    await userEvent.click(await screen.findByRole('button', { name: 'Probeklausur starten' }));
+    await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/exam/31'));
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual(['/api/subjects/1/practice-exams']);
+    expect(screen.getByText('2 Aufgaben in 120 Minuten, bewertet erst nach der Abgabe.')).toBeInTheDocument();
+  });
+
+  it('continues an open practice exam instead of starting one', async () => {
+    mockApi({ 'GET /api/subjects/1/blueprint': blueprint() });
+    render(BlueprintCard, { subjectId: 1, openExamId: 30 });
+    expect(await screen.findByRole('link', { name: 'Weiter zur Probeklausur' })).toHaveAttribute('href', '/exam/30');
+    expect(screen.queryByRole('button', { name: 'Probeklausur starten' })).not.toBeInTheDocument();
+  });
+
+  it('opens the practice exam that is already running when the server says so', async () => {
+    mockApi({
+      'GET /api/subjects/1/blueprint': blueprint(),
+      'POST /api/subjects/1/practice-exams': () => json(409, { detail: 'Für dieses Fach läuft schon eine Probeklausur.' }),
+      'GET /api/subjects/1/practice-exams': [examSummary({ id: 33, finished_at: null, points: null, max_points: null, passed: null }), examSummary()]
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    await userEvent.click(await screen.findByRole('button', { name: 'Probeklausur starten' }));
+    await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/exam/33'));
+  });
+
+  it('shows why a practice exam cannot start', async () => {
+    mockApi({
+      'GET /api/subjects/1/blueprint': blueprint(),
+      'POST /api/subjects/1/practice-exams': () => json(409, { detail: 'Die nächste Variante wird gerade erzeugt.' }),
+      'GET /api/subjects/1/practice-exams': [examSummary()]
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    await userEvent.click(await screen.findByRole('button', { name: 'Probeklausur starten' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Die nächste Variante wird gerade erzeugt. Versuch es später noch einmal.');
+    expect(nav.goto).not.toHaveBeenCalled();
   });
 
   it('shows why no task is ready yet and lets the learner try again later', async () => {
