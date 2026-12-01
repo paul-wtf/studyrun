@@ -186,6 +186,7 @@ async def _grade(
     now: datetime,
 ) -> dict[str, Any]:
     if spec.kind == "error_text":
+        await session.commit()
         grading = await llm.structured(
             session=session,
             feature=Feature.exam,
@@ -203,6 +204,7 @@ async def _grade(
             raise _Mismatch
         return _error_text_result(payload, grading)
     images = await _images(session, answer.id)
+    await session.commit()
     written = await llm.structured(
         session=session,
         feature=Feature.exam,
@@ -246,6 +248,7 @@ async def grade_answer(
     if loaded is None:
         return
     answer, task, blueprint = loaded
+    exam_id = answer.practice_exam_id
     try:
         spec = blueprint_task(blueprint, task.task_key)
         if spec is None:
@@ -267,21 +270,45 @@ async def grade_answer(
             answer.retry_at = now + BUSY_RETRY
             await session.flush()
             return
-        _finish(answer, ExamAnswerStatus.failed, BUSY_TOO_LONG)
+        outcome: tuple[str | None, dict[str, Any] | None] = (BUSY_TOO_LONG, None)
     except LLMUnavailable as error:
-        _finish(answer, ExamAnswerStatus.failed, error.reason)
+        outcome = (error.reason, None)
     except _Mismatch:
-        _finish(answer, ExamAnswerStatus.failed, GRADING_MISMATCH)
+        outcome = (GRADING_MISMATCH, None)
     except Exception:
         log.exception("could not grade exam answer %s", answer_id)
-        _finish(answer, ExamAnswerStatus.failed, GRADING_FAILED)
+        outcome = (GRADING_FAILED, None)
     else:
-        _finish(answer, ExamAnswerStatus.graded, None)
-        answer.result = result
-        answer.graded_at = now
-    await session.flush()
-    if answer.practice_exam_id is not None:
-        await settle_exam(session, answer.practice_exam_id)
+        outcome = (None, result)
+
+    try:
+        async with session.begin_nested():
+            _apply(answer, *outcome, now)
+            await session.flush()
+            if exam_id is not None:
+                await settle_exam(session, exam_id)
+    except Exception:
+        log.exception("could not store the grading of exam answer %s", answer_id)
+        async with session.begin_nested():
+            _apply(answer, GRADING_FAILED, None, now)
+            await session.flush()
+        if exam_id is not None:
+            try:
+                async with session.begin_nested():
+                    await settle_exam(session, exam_id)
+            except Exception:
+                log.exception("could not settle practice exam %s", exam_id)
+
+
+def _apply(
+    answer: ExamAnswer, error: str | None, result: dict[str, Any] | None, now: datetime
+) -> None:
+    if result is None:
+        _finish(answer, ExamAnswerStatus.failed, error)
+        return
+    _finish(answer, ExamAnswerStatus.graded, None)
+    answer.result = result
+    answer.graded_at = now
 
 
 def _decimal(value: float) -> Decimal:

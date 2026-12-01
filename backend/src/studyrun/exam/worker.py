@@ -20,13 +20,15 @@ from studyrun.exam.grade import (
     gradable_answers,
     grade_answer,
     recover_grading,
+    settle_exam,
 )
 from studyrun.models.db import ExamAnswer, ExamAnswerStatus
 
 log = logging.getLogger(__name__)
 
 Factory = async_sessionmaker[AsyncSession]
-Tick = Callable[[Factory, LLM, Settings, datetime], Awaitable[None]]
+Clock = Callable[[], datetime]
+Tick = Callable[[Factory, LLM, Settings, Clock], Awaitable[None]]
 
 
 async def _extract(factory: Factory, llm: LLM, blueprint_id: int, now: datetime) -> None:
@@ -47,28 +49,40 @@ async def _generate(factory: Factory, llm: LLM, task_id: int, now: datetime) -> 
         log.exception("could not generate exam task %s", task_id)
 
 
-async def build_tick(factory: Factory, llm: LLM, settings: Settings, now: datetime) -> None:
-    day_start, _ = local_day_bounds(now, settings.timezone)
+async def build_tick(factory: Factory, llm: LLM, settings: Settings, clock: Clock) -> None:
+    now = clock()
     async with factory() as session:
-        blueprints = await pending_blueprints(session, day_start, now)
+        blueprints = await pending_blueprints(
+            session, local_day_bounds(now, settings.timezone)[0], now
+        )
     for blueprint_id in blueprints:
-        await _extract(factory, llm, blueprint_id, now)
+        await _extract(factory, llm, blueprint_id, clock())
     async with factory() as session:
+        now = clock()
         await refill_stock(session, now)
         await session.commit()
-        tasks = await generating_tasks(session, day_start, now)
+        tasks = await generating_tasks(session, local_day_bounds(now, settings.timezone)[0], now)
     for task_id in tasks:
-        await _generate(factory, llm, task_id, now)
+        await _generate(factory, llm, task_id, clock())
 
 
 async def _give_up(factory: Factory, answer_id: int) -> None:
     try:
         async with factory() as session:
-            await session.execute(
+            exam_id = await session.scalar(
                 update(ExamAnswer)
                 .where(ExamAnswer.id == answer_id, ExamAnswer.status == ExamAnswerStatus.grading)
-                .values(status=ExamAnswerStatus.failed, error=GRADING_FAILED)
+                .values(
+                    status=ExamAnswerStatus.failed,
+                    error=GRADING_FAILED,
+                    waiting_reason=None,
+                    waiting_since=None,
+                    retry_at=None,
+                )
+                .returning(ExamAnswer.practice_exam_id)
             )
+            if exam_id is not None:
+                await settle_exam(session, exam_id)
             await session.commit()
     except Exception:
         log.exception("could not mark exam answer %s as failed", answer_id)
@@ -89,18 +103,23 @@ async def _grade(
         await _give_up(factory, answer_id)
 
 
-async def grade_tick(factory: Factory, llm: LLM, settings: Settings, now: datetime) -> None:
-    day_start, _ = local_day_bounds(now, settings.timezone)
+async def grade_tick(factory: Factory, llm: LLM, settings: Settings, clock: Clock) -> None:
+    now = clock()
     async with factory() as session:
-        answers = await gradable_answers(session, day_start, now)
+        answers = await gradable_answers(session, local_day_bounds(now, settings.timezone)[0], now)
     for answer_id in answers:
-        await _grade(factory, llm, settings, answer_id, now)
+        await _grade(factory, llm, settings, answer_id, clock())
 
 
-async def _recover(factory: Factory) -> None:
-    async with factory() as session:
-        await recover_grading(session)
-        await session.commit()
+async def _recover(factory: Factory) -> bool:
+    try:
+        async with factory() as session:
+            await recover_grading(session)
+            await session.commit()
+    except Exception:
+        log.exception("could not hand interrupted exam gradings back to the queue")
+        return False
+    return True
 
 
 def _utcnow() -> datetime:
@@ -115,11 +134,11 @@ async def _loop(
     stop: asyncio.Event,
     poll_seconds: float,
     settings: Settings,
-    clock: Callable[[], datetime],
+    clock: Clock,
 ) -> None:
     while not stop.is_set():
         try:
-            await tick()(factory, llm, settings, clock())
+            await tick()(factory, llm, settings, clock)
         except Exception:
             log.exception("exam %s tick failed", name)
         with contextlib.suppress(TimeoutError):
@@ -134,14 +153,18 @@ async def run_exam_workers(
     build_poll_seconds: float = 30,
     grade_poll_seconds: float = 5,
     settings: Settings | None = None,
-    clock: Callable[[], datetime] = _utcnow,
+    clock: Clock = _utcnow,
 ) -> None:
     settings = settings or Settings()
-    try:
-        await _recover(factory)
-    except Exception:
-        log.exception("could not hand interrupted exam gradings back to the queue")
+    recovered = await _recover(factory)
+
+    async def grade(factory: Factory, llm: LLM, settings: Settings, clock: Clock) -> None:
+        nonlocal recovered
+        recovered = recovered or await _recover(factory)
+        if recovered:
+            await grade_tick(factory, llm, settings, clock)
+
     await asyncio.gather(
         _loop("build", lambda: build_tick, factory, llm, stop, build_poll_seconds, settings, clock),
-        _loop("grade", lambda: grade_tick, factory, llm, stop, grade_poll_seconds, settings, clock),
+        _loop("grade", lambda: grade, factory, llm, stop, grade_poll_seconds, settings, clock),
     )

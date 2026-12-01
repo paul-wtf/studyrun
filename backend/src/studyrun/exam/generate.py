@@ -222,16 +222,18 @@ async def generate_task(session: AsyncSession, llm: LLM, task_id: int, now: date
         await _fail(session, task, GENERATION_FAILED, now)
         return
     try:
+        content = prompts.generation_request(
+            spec,
+            task.alternative,
+            await _knowledge(session, blueprint.subject_id),
+            await _earlier(session, task),
+        )
+        await session.commit()
         produced = await llm.structured(
             session=session,
             feature=Feature.exam_build,
             system=prompts.GENERATION_SYSTEM,
-            content=prompts.generation_request(
-                spec,
-                task.alternative,
-                await _knowledge(session, blueprint.subject_id),
-                await _earlier(session, task),
-            ),
+            content=content,
             schema=Variant,
             now=now,
         )

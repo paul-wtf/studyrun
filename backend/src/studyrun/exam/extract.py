@@ -170,6 +170,7 @@ async def _request(
     content.append(
         {"type": "text", "text": prompts.extraction_request(has_guide=guide_pdf is not None)}
     )
+    await session.commit()
     extracted = await llm.structured(
         session=session,
         feature=Feature.exam_build,
