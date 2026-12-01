@@ -51,7 +51,20 @@ describe('BlueprintCard', () => {
     expect(Object.keys(calls.find((c) => c.method === 'POST')?.body as object)).toEqual(['exam']);
   });
 
-  it('polls a pending blueprint every few seconds, shows why it waits and then lists the tasks', async () => {
+  it('polls a pending blueprint every few seconds and then lists the tasks', async () => {
+    let n = 0;
+    const { calls } = mockApi({
+      'GET /api/subjects/1/blueprint': () => (n++ === 0 ? blueprint({ status: 'pending', tasks: [] }) : blueprint())
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    expect(await screen.findByText(/Wird ausgewertet/)).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(await screen.findByText('Fehlertext')).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(calls.filter((c) => c.path === '/api/subjects/1/blueprint')).toHaveLength(2);
+  });
+
+  it('shows why a pending blueprint waits and polls only once a minute then', async () => {
     let n = 0;
     const { calls } = mockApi({
       'GET /api/subjects/1/blueprint': () =>
@@ -61,10 +74,39 @@ describe('BlueprintCard', () => {
     });
     render(BlueprintCard, { subjectId: 1 });
     expect(await screen.findByText('Wartet auf das Tagesbudget für die Erzeugung.')).toBeInTheDocument();
-    await vi.advanceTimersByTimeAsync(3_100);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(31_000);
     expect(await screen.findByText('Fehlertext')).toBeInTheDocument();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(calls.filter((c) => c.path === '/api/subjects/1/blueprint')).toHaveLength(2);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('ignores a poll that was under way when a new sample exam was uploaded', async () => {
+    let gets = 0;
+    let release = () => {};
+    mockApi({
+      'GET /api/subjects/1/blueprint': () => {
+        gets++;
+        if (gets === 1) return blueprint({ status: 'pending', tasks: [] });
+        if (gets === 2) return new Promise((done) => (release = () => done(blueprint({ status: 'failed', tasks: [], error: 'Alte Klausur kaputt.' }))));
+        return blueprint({ status: 'pending', tasks: [] });
+      },
+      'POST /api/subjects/1/blueprint': () => json(202, blueprint({ status: 'pending', tasks: [] }))
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    await screen.findByText(/Wird ausgewertet/);
+    await vi.advanceTimersByTimeAsync(3_100);
+    await vi.waitFor(() => expect(gets).toBe(2));
+    await userEvent.click(screen.getByText('Andere Musterklausur hochladen'));
+    await userEvent.upload(screen.getByLabelText('Klausur (PDF)'), pdf('neu.pdf'));
+    await userEvent.click(screen.getByRole('button', { name: 'Hochladen' }));
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Hochladen' })).toBeDisabled());
+    release();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(screen.queryByText('Alte Klausur kaputt.')).not.toBeInTheDocument();
+    expect(screen.getByText(/Wird ausgewertet/)).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(gets).toBe(3);
   });
 
   it('announces the extraction status in one live region', async () => {
@@ -79,7 +121,7 @@ describe('BlueprintCard', () => {
     expect(live).toHaveLength(1);
     expect(live[0]).toHaveTextContent('Wird ausgewertet');
     expect(live[0]).toHaveTextContent('Wartet auf das Tagesbudget für die Erzeugung.');
-    await vi.advanceTimersByTimeAsync(3_100);
+    await vi.advanceTimersByTimeAsync(60_100);
     await screen.findByText('Fehlertext');
     expect(container.querySelectorAll('[aria-live="polite"]')[0]).toBe(live[0]);
     expect(live[0]).toHaveTextContent('Auswertung fertig.');

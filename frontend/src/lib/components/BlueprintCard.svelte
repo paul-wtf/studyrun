@@ -4,8 +4,7 @@
   import { api, ApiError, errorText, SessionExpiredError } from '#lib/api/client.ts';
   import type { Blueprint, BlueprintTask, PracticeExam, PracticeExamSummary, PracticeTask } from '#lib/api/models.ts';
   import { points } from '#lib/format.ts';
-
-  const POLL_MS = 3_000;
+  import { pollDelay } from '#lib/poll.ts';
 
   let { subjectId, openExamId = null }: { subjectId: number; openExamId?: number | null } = $props();
 
@@ -26,6 +25,7 @@
   let examError = $state('');
   let timer: ReturnType<typeof setTimeout> | undefined;
   let alive = true;
+  let latest = 0;
 
   const facts = $derived(
     [
@@ -34,23 +34,35 @@
     ].filter(Boolean).join(' · ')
   );
 
+  function begin() {
+    clearTimeout(timer);
+    return ++latest;
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (alive && blueprint?.status === 'pending') timer = setTimeout(load, pollDelay(blueprint.waiting_reason));
+  }
+
   function show(next: Blueprint | null) {
     announcement = blueprint?.status === 'pending' && next?.status === 'ready' ? 'Auswertung fertig.' : '';
     blueprint = next;
-    clearTimeout(timer);
-    if (alive && next?.status === 'pending') timer = setTimeout(load, POLL_MS);
+    schedule();
   }
 
   async function load() {
+    const mine = begin();
     try {
-      show(await api.get<Blueprint>(`/api/subjects/${subjectId}/blueprint`));
+      const next = await api.get<Blueprint>(`/api/subjects/${subjectId}/blueprint`);
+      if (mine !== latest) return;
+      show(next);
       error = '';
     } catch (e) {
-      if (e instanceof SessionExpiredError) return;
+      if (e instanceof SessionExpiredError || mine !== latest) return;
       if (e instanceof ApiError && e.status === 404) show(null);
       else {
         error = errorText(e);
-        show(blueprint);
+        schedule();
       }
     }
     loaded = true;
@@ -63,6 +75,7 @@
     const form = new FormData();
     form.append('exam', exam);
     if (guide) form.append('guide', guide);
+    begin();
     try {
       show(await api.post<Blueprint>(`/api/subjects/${subjectId}/blueprint`, form));
       exam = null;
@@ -71,7 +84,9 @@
       replacing = false;
       uploads++;
     } catch (e) {
-      if (!(e instanceof SessionExpiredError)) uploadError = errorText(e);
+      if (e instanceof SessionExpiredError) return;
+      uploadError = errorText(e);
+      schedule();
     } finally {
       uploading = false;
     }
@@ -80,10 +95,13 @@
   async function retry() {
     busy = true;
     error = '';
+    begin();
     try {
       show(await api.post<Blueprint>(`/api/subjects/${subjectId}/blueprint/retry`));
     } catch (e) {
-      if (!(e instanceof SessionExpiredError)) error = errorText(e);
+      if (e instanceof SessionExpiredError) return;
+      error = errorText(e);
+      schedule();
     } finally {
       busy = false;
     }

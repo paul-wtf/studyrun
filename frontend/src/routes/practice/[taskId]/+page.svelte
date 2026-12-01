@@ -10,8 +10,7 @@
   import ExamResult from '#lib/components/ExamResult.svelte';
   import ExamTaskView from '#lib/components/ExamTaskView.svelte';
   import MockTimer from '#lib/components/MockTimer.svelte';
-
-  const POLL_MS = 3_000;
+  import { pollDelay } from '#lib/poll.ts';
 
   let task = $state<PracticeTask | null>(null);
   let current = $state<ExamAnswer | null>(null);
@@ -46,7 +45,7 @@
     announcement = current?.id === answer.id && waiting(current) && answer.status === 'graded' ? 'Bewertung fertig.' : '';
     current = answer;
     clearTimeout(timer);
-    if (alive && waiting(answer)) timer = setTimeout(() => void refresh(answer.id), POLL_MS);
+    if (alive && waiting(answer)) timer = setTimeout(() => void refresh(answer.id), pollDelay(answer.waiting_reason));
   }
 
   async function refresh(answerId: number): Promise<boolean> {

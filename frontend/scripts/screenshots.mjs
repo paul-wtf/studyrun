@@ -255,6 +255,7 @@ const blueprint = (extra = {}) => ({
     { key: 'b', title: 'Zeitungsbericht auswerten', points: 15, kind: 'written', alternatives: [{ key: 'b', title: 'Zeitungsbericht auswerten' }] },
     { key: 'c', title: 'Bericht oder Stellungnahme', points: 25, kind: 'written', alternatives: [{ key: 'c1', title: 'Bericht' }, { key: 'c2', title: 'Stellungnahme' }] }
   ],
+  stopped_variants: [],
   ...extra
 });
 const blueprintPending = blueprint({ status: 'pending', tasks: [], duration_minutes: null, total_points: null });
@@ -273,6 +274,7 @@ const examTask = (extra = {}) => ({
   material: article, lines: null,
   criteria: [{ criterion: 'Inhalt vollständig und richtig wiedergegeben', points: 10 }, { criterion: 'Sachlicher Stil, keine Wertung', points: 8 }, { criterion: 'Aufbau und Sprache', points: 7 }],
   alternative: { key: 'c1', title: 'Bericht' },
+  limits: { max_pages: 10, image_max_bytes: 3145728, total_max_bytes: 20971520, text_max_chars: 50000 },
   ...extra
 });
 const errorExamTask = examTask({
@@ -319,7 +321,7 @@ const articleTask = examTask({
 const examTasks = [errorExamTask, articleTask, examTask()];
 const summaryAnswer = 'Die Stadt will die Halle zur Bibliothek umbauen, weil sie meist leer steht. Die Bürgerinitiative will den Markt zurück und hält eine Sanierung für viel günstiger.';
 const practiceExam = (extra = {}) => ({
-  id: 30, subject_id: 1, started_at: minutes(-73), deadline: minutes(47), answers_until: minutes(62), finished_at: null,
+  id: 30, subject_id: 1, started_at: minutes(-73), deadline: minutes(47), answers_until: minutes(62), finished_at: null, now: minutes(0),
   expired: false, grading: false, pass_mark: 50, points: null, max_points: null, passed: null,
   entries: [
     { task: errorExamTask, answer: null },

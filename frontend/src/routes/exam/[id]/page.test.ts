@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { mockApi } from '#lib/test/mockApi.ts';
-import { answer, errorTask, practiceExam, result, writtenTask } from '#lib/test/examFixtures.ts';
+import { answer, errorTask, practiceExam as examAt, result, writtenTask } from '#lib/test/examFixtures.ts';
 import type { PracticeExam } from '#lib/api/models.ts';
 
 vi.mock('$app/state', () => ({ page: { params: { id: '30' } } }));
@@ -12,6 +12,7 @@ import Page from './+page.svelte';
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const task = (n: number, title: string) => screen.findByRole('region', { name: `Aufgabe ${n}: ${title}` });
+const practiceExam = (extra: Partial<PracticeExam> = {}) => examAt({ now: new Date().toISOString(), ...extra });
 
 function finished(extra: Partial<PracticeExam> = {}): PracticeExam {
   return practiceExam({
@@ -161,6 +162,83 @@ describe('practice exam page', () => {
     render(Page);
     expect(await screen.findByText('28,5 / 40 Punkte')).toBeInTheDocument();
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual(['/api/practice-exams/30/finish']);
+  });
+
+  it('counts the time on the server clock when the device clock runs ahead', async () => {
+    vi.setSystemTime(new Date('2026-12-01T11:20:00Z'));
+    const { calls } = mockApi({ 'GET /api/practice-exams/30': practiceExam({ now: '2026-12-01T10:00:00Z' }) });
+    render(Page);
+    const second = await task(2, 'Bericht oder Stellungnahme');
+    expect(within(second).getByRole('textbox', { name: 'Antwort' })).toBeInTheDocument();
+    expect(screen.getByRole('timer')).toHaveTextContent('1:00:00');
+    expect(screen.queryByText(/Die Zeit ist um/)).not.toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+
+  it('hands in on the server clock when the device clock runs behind', async () => {
+    const { calls } = mockApi({
+      'GET /api/practice-exams/30': practiceExam({ now: '2026-12-01T11:16:00Z', expired: true }),
+      'POST /api/practice-exams/30/finish': finished()
+    });
+    render(Page);
+    expect(await screen.findByText('28,5 / 40 Punkte')).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual(['/api/practice-exams/30/finish']);
+  });
+
+  it('shows the photo time left on the server clock', async () => {
+    mockApi({ 'GET /api/practice-exams/30': practiceExam({ now: '2026-12-01T11:05:00Z', expired: true }) });
+    render(Page);
+    expect(await screen.findByText(/Die Zeit ist um/)).toBeInTheDocument();
+    expect(screen.getByRole('timer')).toHaveTextContent('10:00');
+  });
+
+  it('polls once a minute while the grading waits for the budget', async () => {
+    const waiting = finished({
+      points: null, max_points: null, passed: null, grading: true,
+      entries: finished().entries.map((e) => ({
+        ...e,
+        answer: e.answer && { ...e.answer, status: 'submitted', result: null, expected: null, waiting_reason: 'Wartet auf das Tagesbudget für die Bewertung.' }
+      }))
+    });
+    const { calls } = mockApi({ 'GET /api/practice-exams/30': waiting });
+    render(Page);
+    expect(await screen.findByText('Wartet auf das Tagesbudget für die Bewertung.')).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('ignores a poll that was under way when a grading was retried', async () => {
+    const broken = finished({ passed: null, grading: true });
+    broken.entries[0] = { ...broken.entries[0], answer: { ...broken.entries[0].answer!, status: 'grading', result: null, expected: null } };
+    broken.entries[1] = { ...broken.entries[1], answer: answer({ id: 60, practice_exam_id: 30, status: 'failed', error: 'Die Bewertung ist fehlgeschlagen.' }) };
+    const stale = { ...broken, grading: false };
+    const regrading = finished({ passed: null, grading: true });
+    regrading.entries = broken.entries.map((e, i) => (i === 1 ? { ...e, answer: answer({ id: 60, practice_exam_id: 30, status: 'grading' }) } : e));
+    let gets = 0;
+    let release = () => {};
+    const { calls } = mockApi({
+      'GET /api/practice-exams/30': () => {
+        gets++;
+        if (gets === 1) return broken;
+        if (gets === 2) return new Promise((done) => (release = () => done(stale)));
+        return regrading;
+      },
+      'POST /api/exam-answers/60/retry': () => json(202, answer({ id: 60, practice_exam_id: 30, status: 'grading' }))
+    });
+    render(Page);
+    const second = await task(2, 'Bericht oder Stellungnahme');
+    await vi.advanceTimersByTimeAsync(3_100);
+    await vi.waitFor(() => expect(gets).toBe(2));
+    await userEvent.click(within(second).getByRole('button', { name: 'Nochmal bewerten' }));
+    await vi.waitFor(() => expect(gets).toBe(3));
+    release();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(within(second).queryByRole('button', { name: 'Nochmal bewerten' })).not.toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(calls.filter((c) => c.method === 'GET').length).toBeGreaterThanOrEqual(4);
   });
 
   it('asks before handing in, then polls the grading and shows the total against the pass mark', async () => {

@@ -130,6 +130,21 @@ describe('practice page', () => {
     ]);
   });
 
+  it('polls once a minute while the grading waits for the budget', async () => {
+    const { calls } = mockApi({
+      'GET /api/exam-tasks/7': writtenTask(),
+      'GET /api/exam-tasks/7/answers': [summary(51, 'submitted')],
+      'GET /api/exam-answers/51': answer({ id: 51, waiting_reason: 'Wartet auf das Tagesbudget für die Bewertung.' })
+    });
+    render(Page);
+    expect(await screen.findByText('Wartet auf das Tagesbudget für die Bewertung.')).toBeInTheDocument();
+    const polls = () => calls.filter((c) => c.path === '/api/exam-answers/51').length;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(polls()).toBe(1);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(polls()).toBe(2);
+  });
+
   it('shows a failed grading and grades again', async () => {
     let retried = false;
     const { calls } = mockApi({

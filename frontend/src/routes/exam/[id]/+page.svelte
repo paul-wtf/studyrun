@@ -10,11 +10,12 @@
   import ExamResult from '#lib/components/ExamResult.svelte';
   import ExamTaskView from '#lib/components/ExamTaskView.svelte';
   import MockTimer from '#lib/components/MockTimer.svelte';
+  import { pollDelay } from '#lib/poll.ts';
 
   const id = Number(page.params.id);
-  const POLL_MS = 3_000;
 
   let exam = $state<PracticeExam | null>(null);
+  let offset = $state(0);
   let error = $state('');
   let timeUp = $state(false);
   let confirming = $state(false);
@@ -27,6 +28,7 @@
   let confirmBox = $state<HTMLElement | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let alive = true;
+  let latest = 0;
 
   const finished = $derived(exam?.finished_at != null);
   const total = $derived(exam?.entries.length ?? 0);
@@ -39,23 +41,37 @@
     confirmBox?.focus();
   });
 
+  const serverNow = () => Date.now() + offset;
+
+  function begin() {
+    clearTimeout(timer);
+    return ++latest;
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (alive && exam?.finished_at && exam.grading) timer = setTimeout(() => void refresh(), pollDelay(waitingReason));
+  }
+
   function show(next: PracticeExam) {
     announcement = exam?.finished_at && exam.grading && !next.grading ? 'Bewertung fertig.' : '';
+    offset = Date.parse(next.now) - Date.now();
     exam = next;
-    clearTimeout(timer);
-    if (alive && next.finished_at && next.grading) timer = setTimeout(() => void refresh(), POLL_MS);
+    schedule();
   }
 
   async function refresh() {
+    const mine = begin();
     try {
       const fresh = await api.get<PracticeExam>(`/api/practice-exams/${id}`);
+      if (mine !== latest) return;
       if (fresh.expired) timeUp = true;
       show(fresh);
       error = '';
     } catch (e) {
-      if (e instanceof SessionExpiredError) return;
+      if (e instanceof SessionExpiredError || mine !== latest) return;
       error = errorText(e);
-      if (exam) show(exam);
+      schedule();
     }
   }
 
@@ -64,6 +80,7 @@
     finishing = true;
     confirming = false;
     finishError = '';
+    begin();
     try {
       show(await api.post<PracticeExam>(`/api/practice-exams/${id}/finish`));
     } catch (e) {
@@ -76,11 +93,14 @@
   async function regrade(answer: ExamAnswer) {
     retrying = answer.id;
     retryError = null;
+    begin();
     try {
       await api.post<ExamAnswer>(`/api/exam-answers/${answer.id}/retry`);
       await refresh();
     } catch (e) {
-      if (!(e instanceof SessionExpiredError)) retryError = { answerId: answer.id, text: errorText(e) };
+      if (e instanceof SessionExpiredError) return;
+      retryError = { answerId: answer.id, text: errorText(e) };
+      schedule();
     } finally {
       retrying = null;
     }
@@ -98,9 +118,9 @@
     void (async () => {
       try {
         const fresh = await api.get<PracticeExam>(`/api/practice-exams/${id}`);
-        timeUp = fresh.expired || Date.now() >= Date.parse(fresh.deadline);
         show(fresh);
-        if (!fresh.finished_at && Date.now() >= Date.parse(fresh.answers_until)) await finish();
+        timeUp = fresh.expired || serverNow() >= Date.parse(fresh.deadline);
+        if (!fresh.finished_at && serverNow() >= Date.parse(fresh.answers_until)) await finish();
       } catch (e) {
         if (!(e instanceof SessionExpiredError)) error = errorText(e);
       }
@@ -147,9 +167,9 @@
     <div class="top">
       <span class="where" role="status">{total - open} von {total} abgegeben</span>
       {#if timeUp}
-        <MockTimer deadline={exam.answers_until} onexpire={finish} />
+        <MockTimer deadline={exam.answers_until} {offset} onexpire={finish} />
       {:else}
-        <MockTimer deadline={exam.deadline} onexpire={() => (timeUp = true)} />
+        <MockTimer deadline={exam.deadline} {offset} onexpire={() => (timeUp = true)} />
       {/if}
     </div>
     {#if !timeUp}
