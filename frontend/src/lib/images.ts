@@ -1,8 +1,9 @@
+import { megabytes } from './format.ts';
+
 export const LONG_SIDE = 2000;
 export const THUMB_SIDE = 200;
 export const QUALITY = 0.85;
 export const FALLBACK_QUALITY = 0.7;
-export const MAX_BYTES = 3 * 1024 * 1024;
 
 export class PhotoError extends Error {}
 
@@ -11,7 +12,7 @@ export function fitWithin(width: number, height: number, max: number): { width: 
   return { width: Math.round(width * scale), height: Math.round(height * scale) };
 }
 
-export async function encodeWithin(encode: (quality: number) => Promise<Blob>, limit = MAX_BYTES): Promise<Blob | null> {
+export async function encodeWithin(encode: (quality: number) => Promise<Blob>, limit: number): Promise<Blob | null> {
   for (const quality of [QUALITY, FALLBACK_QUALITY]) {
     const blob = await encode(quality);
     if (blob.size <= limit) return blob;
@@ -70,7 +71,7 @@ function free(canvas: HTMLCanvasElement) {
   canvas.height = 0;
 }
 
-export async function preparePhoto(file: File): Promise<{ page: Blob; thumb: Blob }> {
+export async function preparePhoto(file: File, maxBytes: number): Promise<{ page: Blob; thumb: Blob }> {
   const decoded = await decode(file);
   let page: HTMLCanvasElement | undefined;
   let small: HTMLCanvasElement | undefined;
@@ -80,8 +81,8 @@ export async function preparePhoto(file: File): Promise<{ page: Blob; thumb: Blo
     const thumbSize = fitWithin(size.width, size.height, THUMB_SIDE);
     small = draw(page, thumbSize.width, thumbSize.height);
     const canvas = page;
-    const blob = await encodeWithin((q) => jpeg(canvas, q));
-    if (!blob) throw new PhotoError(`${file.name} ist auch verkleinert größer als 3 MB.`);
+    const blob = await encodeWithin((q) => jpeg(canvas, q), maxBytes);
+    if (!blob) throw new PhotoError(`${file.name} ist auch verkleinert größer als ${megabytes(maxBytes)}.`);
     return { page: blob, thumb: await jpeg(small, QUALITY) };
   } finally {
     decoded.release();

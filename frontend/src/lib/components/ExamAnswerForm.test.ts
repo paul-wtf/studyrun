@@ -10,6 +10,7 @@ vi.mock('#lib/images.ts', () => {
     PhotoError,
     preparePhoto: vi.fn(async (file: File) => {
       if (file.name === 'riesig.jpg') throw new PhotoError('riesig.jpg ist auch verkleinert größer als 3 MB.');
+      if (file.name.startsWith('mb')) return { page: new Blob([new Uint8Array(1024 * 1024)]), thumb: new Blob(['t']) };
       return { page: new Blob([`klein:${file.name}`], { type: 'image/jpeg' }), thumb: new Blob(['t'], { type: 'image/jpeg' }) };
     })
   };
@@ -91,6 +92,28 @@ describe('ExamAnswerForm', () => {
     expect(await screen.findByText('Höchstens 3 Seiten pro Antwort.')).toBeInTheDocument();
     expect(within(screen.getByRole('list', { name: 'Seiten' })).getAllByRole('listitem')).toHaveLength(3);
     expect(screen.getByLabelText('Fotos hinzufügen')).toBeDisabled();
+  });
+
+  it('shrinks photos against the size limit of the task', async () => {
+    const limits = { ...writtenTask().limits, image_max_bytes: 1_000_000 };
+    render(ExamAnswerForm, { task: writtenTask({ limits }), onsubmitted: vi.fn() });
+    await userEvent.upload(screen.getByLabelText('Fotos hinzufügen'), [photo('a.jpg')]);
+    await vi.waitFor(() => expect(preparePhoto).toHaveBeenCalledWith(expect.any(File), 1_000_000));
+  });
+
+  it('refuses a page that would make the answer too large in total', async () => {
+    const limits = { ...writtenTask().limits, total_max_bytes: 2 * 1024 * 1024 };
+    render(ExamAnswerForm, { task: writtenTask({ limits }), onsubmitted: vi.fn() });
+    await userEvent.upload(screen.getByLabelText('Fotos hinzufügen'), [photo('mb1.jpg'), photo('mb2.jpg'), photo('mb3.jpg')]);
+    expect(await screen.findByText('Mit mb3.jpg wären die Seiten zusammen zu groß (höchstens 2 MB).')).toBeInTheDocument();
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Abgeben' })).toBeEnabled());
+    expect(within(screen.getByRole('list', { name: 'Seiten' })).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('caps the typed answer at the text limit of the task', () => {
+    const limits = { ...writtenTask().limits, text_max_chars: 12 };
+    render(ExamAnswerForm, { task: writtenTask({ limits }), onsubmitted: vi.fn() });
+    expect(screen.getByRole('textbox', { name: 'Antwort' })).toHaveAttribute('maxlength', '12');
   });
 
   it('stops preparing photos once the form is gone', async () => {

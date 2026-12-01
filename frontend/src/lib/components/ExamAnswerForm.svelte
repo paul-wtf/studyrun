@@ -73,12 +73,12 @@
     {#if !photosOnly}
       <label>
         Antwort
-        <textarea bind:value={text} disabled={busy} rows="12" placeholder="Tippe deine Antwort oder fotografiere deine handschriftlichen Seiten."></textarea>
+        <textarea bind:value={text} disabled={busy} rows="12" maxlength={task.limits.text_max_chars} placeholder="Tippe deine Antwort oder fotografiere deine handschriftlichen Seiten."></textarea>
       </label>
     {:else if text.trim()}
       <p class="muted">Dein getippter Entwurf wird mit den Fotos abgegeben.</p>
     {/if}
-    <PhotoPages bind:pages bind:preparing disabled={busy} maxPages={task.limits.max_pages} />
+    <PhotoPages bind:pages bind:preparing disabled={busy} limits={task.limits} />
   {/if}
   <button type="submit" class="primary block" disabled={!ready}>{busy ? 'Wird abgegeben …' : photosOnly ? 'Fotos abgeben' : 'Abgeben'}</button>
   {#if error}<p class="error" role="alert">{error}</p>{/if}

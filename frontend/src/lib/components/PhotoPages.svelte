@@ -8,18 +8,21 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import type { AnswerLimits } from '#lib/api/models.ts';
+  import { megabytes } from '#lib/format.ts';
   import { PhotoError, preparePhoto } from '#lib/images.ts';
 
   let {
     pages = $bindable([]),
     preparing = $bindable(false),
     disabled = false,
-    maxPages
-  }: { pages?: PhotoPage[]; preparing?: boolean; disabled?: boolean; maxPages: number } = $props();
+    limits
+  }: { pages?: PhotoPage[]; preparing?: boolean; disabled?: boolean; limits: AnswerLimits } = $props();
 
   let error = $state('');
   let next = 0;
   let alive = true;
+  const maxPages = $derived(limits.max_pages);
 
   async function add(input: HTMLInputElement) {
     const files = [...(input.files ?? [])];
@@ -34,8 +37,12 @@
           break;
         }
         try {
-          const { page, thumb } = await preparePhoto(file);
+          const { page, thumb } = await preparePhoto(file, limits.image_max_bytes);
           if (!alive) return;
+          if (pages.reduce((sum, p) => sum + p.blob.size, page.size) > limits.total_max_bytes) {
+            error = `Mit ${file.name} wären die Seiten zusammen zu groß (höchstens ${megabytes(limits.total_max_bytes)}).`;
+            continue;
+          }
           pages = [...pages, { id: ++next, blob: page, url: URL.createObjectURL(thumb) }];
         } catch (e) {
           if (!alive) return;
