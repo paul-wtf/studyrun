@@ -18,12 +18,10 @@
 <section class="card stack" aria-labelledby="result-title">
   <h2 id="result-title">Bewertung</h2>
   <p class="total">{points(result.points)} / {points(result.max_points)} Punkte</p>
-  <div class="bar" role="progressbar" aria-label="Anteil der Punkte" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(share * 100)}>
-    <span style:width="{Math.round(share * 100)}%"></span>
-  </div>
+  <div class="bar" aria-hidden="true"><span style:width="{Math.round(share * 100)}%"></span></div>
   {#if result.feedback}<p class="feedback">{result.feedback}</p>{/if}
 
-  <table aria-label="Bewertung">
+  <table aria-label="Kriterien">
     <thead>
       <tr><th scope="col">Kriterium</th><th scope="col" class="pts">Punkte</th></tr>
     </thead>

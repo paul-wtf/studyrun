@@ -4,9 +4,16 @@ import userEvent from '@testing-library/user-event';
 import { mockApi } from '#lib/test/mockApi.ts';
 import { errorTask, writtenTask } from '#lib/test/examFixtures.ts';
 
-vi.mock('#lib/images.ts', () => ({
-  downscale: vi.fn(async (file: File) => new Blob([`klein:${file.name}`], { type: 'image/jpeg' }))
-}));
+vi.mock('#lib/images.ts', () => {
+  class PhotoError extends Error {}
+  return {
+    PhotoError,
+    preparePhoto: vi.fn(async (file: File) => {
+      if (file.name === 'riesig.jpg') throw new PhotoError('riesig.jpg ist auch verkleinert größer als 3 MB.');
+      return { page: new Blob([`klein:${file.name}`], { type: 'image/jpeg' }), thumb: new Blob(['t'], { type: 'image/jpeg' }) };
+    })
+  };
+});
 
 import ExamAnswerForm from './ExamAnswerForm.svelte';
 
@@ -72,6 +79,13 @@ describe('ExamAnswerForm', () => {
     await userEvent.upload(screen.getByLabelText('Fotos hinzufügen'), many);
     expect(await screen.findByText('Höchstens 10 Seiten pro Antwort.')).toBeInTheDocument();
     await vi.waitFor(() => expect(within(screen.getByRole('list', { name: 'Seiten' })).getAllByRole('listitem')).toHaveLength(10));
+  });
+
+  it('says which photo stays too large after shrinking and keeps the others', async () => {
+    render(ExamAnswerForm, { task: writtenTask(), onsubmitted: vi.fn() });
+    await userEvent.upload(screen.getByLabelText('Fotos hinzufügen'), [photo('a.jpg'), photo('riesig.jpg')]);
+    expect(await screen.findByText('riesig.jpg ist auch verkleinert größer als 3 MB.')).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Seiten' })).getAllByRole('listitem')).toHaveLength(1);
   });
 
   it('shows why the server refused the answer', async () => {

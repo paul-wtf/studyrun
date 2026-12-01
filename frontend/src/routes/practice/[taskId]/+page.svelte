@@ -20,6 +20,8 @@
   let error = $state('');
   let actionError = $state('');
   let busy = $state(false);
+  let stuck = $state(false);
+  let announcement = $state('');
   let timer: ReturnType<typeof setTimeout> | undefined;
   let alive = true;
   let shown = 0;
@@ -36,27 +38,36 @@
       : ''
   );
 
+  const waiting = (answer: ExamAnswer | null) => answer?.status === 'submitted' || answer?.status === 'grading';
+
   function show(answer: ExamAnswer) {
     if (answer.task_id !== shown) return;
+    announcement = current?.id === answer.id && waiting(current) && answer.status === 'graded' ? 'Bewertung fertig.' : '';
     current = answer;
     clearTimeout(timer);
-    if (alive && (answer.status === 'submitted' || answer.status === 'grading')) {
-      timer = setTimeout(() => void refresh(answer.id), POLL_MS);
-    }
+    if (alive && waiting(answer)) timer = setTimeout(() => void refresh(answer.id), POLL_MS);
   }
 
-  async function refresh(answerId: number) {
+  async function refresh(answerId: number): Promise<boolean> {
     try {
       show(await api.get<ExamAnswer>(`/api/exam-answers/${answerId}`));
       error = '';
+      return true;
     } catch (e) {
-      if (e instanceof SessionExpiredError) return;
+      if (e instanceof SessionExpiredError) return false;
       error = errorText(e);
-      if (current) show(current);
+      if (current?.id !== answerId) {
+        stuck = true;
+        return false;
+      }
+      show(current);
+      return true;
     }
   }
 
   async function load(id: number) {
+    stuck = false;
+    error = '';
     try {
       const [t, answers] = await Promise.all([
         api.get<PracticeTask>(`/api/exam-tasks/${id}`),
@@ -67,15 +78,17 @@
       if (answers.length) await refresh(answers[0].id);
       else answering = true;
     } catch (e) {
-      if (!(e instanceof SessionExpiredError)) error = errorText(e);
+      if (e instanceof SessionExpiredError) return;
+      error = errorText(e);
+      stuck = true;
     }
   }
 
   async function submitted(created: ExamAnswerCreated) {
+    if (!(await refresh(created.id))) current = null;
     answering = false;
     deadline = null;
     timeUp = false;
-    await refresh(created.id);
   }
 
   async function act(fn: () => Promise<void>) {
@@ -117,8 +130,8 @@
       answering = false;
       deadline = null;
       timeUp = false;
-      error = '';
       actionError = '';
+      announcement = '';
       void load(id);
     });
     return () => {
@@ -165,24 +178,35 @@
     <p><a class="back" href="/subjects/{task.subject_id}">Zum Fach</a></p>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if stuck}
+    <button type="button" onclick={() => load(shown)}>Neu laden</button>
+  {/if}
   {#if task}
     <header>
       <h1>{task.title}</h1>
       <p class="muted">{meta}</p>
     </header>
 
+    <div aria-live="polite">
+      {#if !answering && waiting(current)}
+        <div class="note stack">
+          <p class="status">{current?.status === 'grading' ? 'Wird bewertet …' : 'Eingereicht – die Bewertung startet gleich.'}</p>
+          {#if current?.waiting_reason}<p class="muted">{current.waiting_reason}</p>{/if}
+        </div>
+      {:else if announcement}
+        <span class="sr-only">{announcement}</span>
+      {/if}
+    </div>
+
     {#if !answering && current}
-      {#if current.status === 'submitted' || current.status === 'grading'}
+      {#if waiting(current)}
         <section class="card stack" aria-label="Deine Antwort">
-          <p class="status" role="status">
-            {current.status === 'grading' ? 'Wird bewertet …' : 'Eingereicht – die Bewertung startet gleich.'}
-          </p>
-          {#if current.waiting_reason}<p class="muted">{current.waiting_reason}</p>{/if}
+          <h2>Deine Antwort</h2>
           {@render given(current)}
         </section>
       {:else if current.status === 'failed'}
         <section class="card stack" aria-label="Deine Antwort">
-          <p class="error">{current.error ?? 'Die Bewertung ist fehlgeschlagen.'}</p>
+          <p class="error" role="alert">{current.error ?? 'Die Bewertung ist fehlgeschlagen.'}</p>
           <button type="button" class="primary" disabled={busy} onclick={regrade}>Nochmal bewerten</button>
           {@render given(current)}
         </section>
@@ -223,12 +247,14 @@
   h1 { overflow-wrap: anywhere; }
   section p { margin-bottom: 0; }
   .status { font-weight: 600; }
+  .note p { margin-bottom: 0; }
+  h2 { font-size: 1rem; color: var(--text-muted); margin: 0; }
   .timer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
   .timer-row p { margin: 0; }
   .timer-row button { min-height: 44px; padding: 0.4rem 1rem; }
   .prose { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
-  .given-lines { margin: 0; padding-left: 1.6rem; display: grid; gap: 0.25rem; overflow-wrap: anywhere; }
-  .pages { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 0.5rem; }
+  .given-lines { margin-bottom: 0; padding-left: 1.6rem; display: grid; gap: 0.25rem; overflow-wrap: anywhere; }
+  .pages { list-style: none; padding: 0; margin-bottom: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 0.5rem; }
   .pages img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: var(--r-xs); background: var(--surface0); }
   details.card summary { padding: 0; min-height: 44px; display: flex; align-items: center; }
   .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 0.6rem; }

@@ -67,13 +67,31 @@ describe('BlueprintCard', () => {
     expect(calls.filter((c) => c.path === '/api/subjects/1/blueprint')).toHaveLength(2);
   });
 
+  it('announces the extraction status in one live region', async () => {
+    let n = 0;
+    mockApi({
+      'GET /api/subjects/1/blueprint': () =>
+        n++ === 0 ? blueprint({ status: 'pending', tasks: [], waiting_reason: 'Wartet auf das Tagesbudget für die Erzeugung.' }) : blueprint()
+    });
+    const { container } = render(BlueprintCard, { subjectId: 1 });
+    await screen.findByText(/Wird ausgewertet/);
+    const live = container.querySelectorAll('[aria-live="polite"]');
+    expect(live).toHaveLength(1);
+    expect(live[0]).toHaveTextContent('Wird ausgewertet');
+    expect(live[0]).toHaveTextContent('Wartet auf das Tagesbudget für die Erzeugung.');
+    await vi.advanceTimersByTimeAsync(3_100);
+    await screen.findByText('Fehlertext');
+    expect(container.querySelectorAll('[aria-live="polite"]')[0]).toBe(live[0]);
+    expect(live[0]).toHaveTextContent('Auswertung fertig.');
+  });
+
   it('shows a failed extraction and retries it', async () => {
     const { calls } = mockApi({
       'GET /api/subjects/1/blueprint': blueprint({ status: 'failed', tasks: [], error: 'Die Klausur ließ sich nicht auswerten.' }),
       'POST /api/subjects/1/blueprint/retry': () => json(202, blueprint({ status: 'pending', tasks: [] }))
     });
     render(BlueprintCard, { subjectId: 1 });
-    expect(await screen.findByText('Die Klausur ließ sich nicht auswerten.')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Die Klausur ließ sich nicht auswerten.');
     await userEvent.click(screen.getByRole('button', { name: 'Nochmal auswerten' }));
     expect(await screen.findByText(/Wird ausgewertet/)).toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST' && c.path === '/api/subjects/1/blueprint/retry')).toBe(true);

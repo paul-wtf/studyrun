@@ -329,8 +329,10 @@ const addPhotos = (count) => async (page) => {
     canvas.width = 900;
     canvas.height = 1200;
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#f4f1ea';
-    ctx.fillRect(0, 0, 900, 1200);
+    if (i > 0) {
+      ctx.fillStyle = '#f4f1ea';
+      ctx.fillRect(0, 0, 900, 1200);
+    }
     ctx.strokeStyle = '#33415c';
     ctx.lineWidth = 4;
     for (let y = 140; y < 1120; y += 52) {

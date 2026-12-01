@@ -10,7 +10,7 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { downscale } from '#lib/images.ts';
+  import { PhotoError, preparePhoto } from '#lib/images.ts';
 
   let {
     pages = $bindable([]),
@@ -34,10 +34,10 @@
           break;
         }
         try {
-          const blob = await downscale(file);
-          pages = [...pages, { id: ++next, blob, url: URL.createObjectURL(blob) }];
-        } catch {
-          error = `${file.name} ließ sich nicht als Bild lesen.`;
+          const { page, thumb } = await preparePhoto(file);
+          pages = [...pages, { id: ++next, blob: page, url: URL.createObjectURL(thumb) }];
+        } catch (e) {
+          error = e instanceof PhotoError ? e.message : `${file.name} ließ sich nicht als Bild lesen.`;
         }
       }
     } finally {

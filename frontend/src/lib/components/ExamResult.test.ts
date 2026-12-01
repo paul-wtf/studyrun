@@ -12,7 +12,9 @@ describe('ExamResult', () => {
   it('shows the total, the criteria, the marked errors, the feedback and the expected solution', () => {
     render(ExamResult, graded());
     expect(screen.getByText('22,5 / 30 Punkte')).toBeInTheDocument();
-    const rows = within(screen.getByRole('table', { name: 'Bewertung' })).getAllByRole('row').slice(1);
+    expect(screen.getByRole('region', { name: 'Bewertung' })).toBeInTheDocument();
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    const rows = within(screen.getByRole('table', { name: 'Kriterien' })).getAllByRole('row').slice(1);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent('Sachlichkeit');
     expect(rows[0]).toHaveTextContent('Eine Wertung im zweiten Absatz.');

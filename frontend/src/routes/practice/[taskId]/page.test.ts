@@ -59,17 +59,60 @@ describe('practice page', () => {
       'GET /api/exam-answers/50': () =>
         [answer(), answer({ status: 'grading' }), answer({ status: 'graded', result: result(), expected: 'Musterbericht' })][Math.min(state++, 2)]
     });
-    render(Page);
+    const { container } = render(Page);
     await userEvent.type(await screen.findByRole('textbox', { name: 'Antwort' }), 'Am Samstag fand das Sommerfest statt.');
     await userEvent.click(screen.getByRole('button', { name: 'Abgeben' }));
     expect(await screen.findByText(/Eingereicht/)).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Antwort' })).not.toBeInTheDocument();
+    const live = container.querySelectorAll('[aria-live="polite"]');
+    expect(live).toHaveLength(1);
+    expect(live[0]).toHaveTextContent('Eingereicht');
     await vi.advanceTimersByTimeAsync(3_100);
     expect(await screen.findByText(/Wird bewertet/)).toBeInTheDocument();
+    expect(live[0]).toHaveTextContent('Wird bewertet');
     await vi.advanceTimersByTimeAsync(3_100);
     expect(await screen.findByText('22,5 / 30 Punkte')).toBeInTheDocument();
+    expect(live[0]).toHaveTextContent('Bewertung fertig.');
+    expect(container.querySelectorAll('[aria-live="polite"]')[0]).toBe(live[0]);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(calls.filter((c) => c.path === '/api/exam-answers/50')).toHaveLength(3);
+  });
+
+  it('keeps the form instead of the previous result until the new answer has loaded', async () => {
+    let release: (v: Response) => void = () => {};
+    let n = 0;
+    mockApi({
+      'GET /api/exam-tasks/7': writtenTask(),
+      'GET /api/exam-tasks/7/answers': [summary(50)],
+      'GET /api/exam-answers/50': answer({ status: 'graded', result: result(), expected: 'Musterbericht' }),
+      'POST /api/exam-tasks/7/answers': () => json(202, { id: 51, status: 'submitted' }),
+      'GET /api/exam-answers/51': () => (n++ === 0 ? new Promise<Response>((done) => (release = done)) : json(200, answer({ id: 51 })))
+    });
+    render(Page);
+    await userEvent.click(await screen.findByRole('button', { name: 'Nochmal beantworten' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Antwort' }), 'Zweiter Versuch.');
+    await userEvent.click(screen.getByRole('button', { name: 'Abgeben' }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(screen.queryByText('22,5 / 30 Punkte')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Wird abgegeben …' })).toBeDisabled();
+    release(json(200, answer({ id: 51 })));
+    expect(await screen.findByText(/Eingereicht/)).toBeInTheDocument();
+    expect(screen.queryByText('22,5 / 30 Punkte')).not.toBeInTheDocument();
+  });
+
+  it('offers to reload when the latest answer cannot be loaded', async () => {
+    let broken = true;
+    mockApi({
+      'GET /api/exam-tasks/7': writtenTask(),
+      'GET /api/exam-tasks/7/answers': [summary(50, 'submitted')],
+      'GET /api/exam-answers/50': () => (broken ? json(502, { detail: 'Der Server ist gerade nicht erreichbar.' }) : answer())
+    });
+    render(Page);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Der Server ist gerade nicht erreichbar.');
+    broken = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Neu laden' }));
+    expect(await screen.findByText(/Eingereicht/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Neu laden' })).not.toBeInTheDocument();
   });
 
   it('shows the latest answer after a reload, with its pages', async () => {
@@ -100,7 +143,7 @@ describe('practice page', () => {
       }
     });
     render(Page);
-    expect(await screen.findByText('Die Bewertung ist fehlgeschlagen.')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Die Bewertung ist fehlgeschlagen.');
     await userEvent.click(screen.getByRole('button', { name: 'Nochmal bewerten' }));
     expect(await screen.findByText(/Eingereicht/)).toBeInTheDocument();
     await vi.advanceTimersByTimeAsync(3_100);

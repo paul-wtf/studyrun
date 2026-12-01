@@ -4,7 +4,7 @@
   import type { ExamAnswerCreated, ExamAnswerIn, PracticeTask } from '#lib/api/models.ts';
   import PhotoPages, { type PhotoPage } from './PhotoPages.svelte';
 
-  let { task, onsubmitted }: { task: PracticeTask; onsubmitted: (created: ExamAnswerCreated) => void } = $props();
+  let { task, onsubmitted }: { task: PracticeTask; onsubmitted: (created: ExamAnswerCreated) => void | Promise<void> } = $props();
 
   const start = untrack(() => task);
   let text = $state('');
@@ -31,7 +31,7 @@
     busy = true;
     error = '';
     try {
-      onsubmitted(await api.post<ExamAnswerCreated>(`/api/exam-tasks/${task.id}/answers`, body()));
+      await onsubmitted(await api.post<ExamAnswerCreated>(`/api/exam-tasks/${task.id}/answers`, body()));
     } catch (e) {
       if (!(e instanceof SessionExpiredError)) error = errorText(e);
     } finally {

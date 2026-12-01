@@ -17,6 +17,7 @@
   let uploading = $state(false);
   let uploadError = $state('');
   let uploads = $state(0);
+  let announcement = $state('');
   let replacing = $state(false);
   let busy = $state(false);
   let picking = $state<string | null>(null);
@@ -32,6 +33,7 @@
   );
 
   function show(next: Blueprint | null) {
+    announcement = blueprint?.status === 'pending' && next?.status === 'ready' ? 'Auswertung fertig.' : '';
     blueprint = next;
     clearTimeout(timer);
     if (alive && next?.status === 'pending') timer = setTimeout(load, POLL_MS);
@@ -129,6 +131,14 @@
 <section class="card stack" aria-labelledby="blueprint-title">
   <h2 id="blueprint-title">Musterklausur</h2>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
+  <div class="stack" aria-live="polite">
+    {#if blueprint?.status === 'pending'}
+      <p class="status">Wird ausgewertet – das kann einige Minuten dauern.</p>
+      {#if blueprint.waiting_reason}<p class="muted">{blueprint.waiting_reason}</p>{/if}
+    {:else if announcement}
+      <span class="sr-only">{announcement}</span>
+    {/if}
+  </div>
   {#if !loaded}
     <p class="muted">Wird geladen …</p>
   {:else if blueprint === null}
@@ -138,13 +148,10 @@
     </p>
     {@render uploadForm()}
   {:else}
-    {#if blueprint.status === 'pending'}
-      <p class="status">Wird ausgewertet – das kann einige Minuten dauern.</p>
-      {#if blueprint.waiting_reason}<p class="muted">{blueprint.waiting_reason}</p>{/if}
-    {:else if blueprint.status === 'failed'}
-      <p class="error">{blueprint.error ?? 'Die Auswertung ist fehlgeschlagen.'}</p>
+    {#if blueprint.status === 'failed'}
+      <p class="error" role="alert">{blueprint.error ?? 'Die Auswertung ist fehlgeschlagen.'}</p>
       <button type="button" disabled={busy} onclick={retry}>Nochmal auswerten</button>
-    {:else}
+    {:else if blueprint.status === 'ready'}
       {#if facts}<p class="muted">{facts}</p>{/if}
       {#if blueprint.estimated_criteria}
         <p class="muted">Ohne Lösungshinweise sind die Bewertungskriterien geschätzt.</p>
