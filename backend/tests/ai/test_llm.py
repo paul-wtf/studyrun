@@ -129,6 +129,34 @@ async def test_structured_request_and_cost(db_session):
     assert call.cost_usd == Decimal("0.008000")
 
 
+async def test_exam_calls_use_the_grading_model_with_room_for_a_whole_exam(db_session):
+    api = Api(httpx2.Response(200, json=_message('{"score": 2, "feedback": "Gut."}')))
+    client = AsyncAnthropic(
+        api_key="test-key",
+        max_retries=0,
+        http_client=DefaultAsyncHttpxClient(transport=httpx2.MockTransport(api)),
+    )
+    settings = Settings(anthropic_api_key="test-key", model_grade="claude-sonnet-5-5")
+    llm = AnthropicLLM(settings, client=client)
+
+    await llm.structured(
+        session=db_session,
+        feature=Feature.exam,
+        system="Du liest Musterklausuren.",
+        content=CONTENT,
+        schema=Grade,
+        now=NOW,
+    )
+
+    body = api.body()
+    assert body["model"] == "claude-sonnet-5-5"
+    assert body["max_tokens"] == 32_000
+    assert body["output_config"]["effort"] == "high"
+    assert api.requests[0].extensions["timeout"]["read"] == 900
+    [call] = await _calls(db_session)
+    assert call.feature == Feature.exam
+
+
 async def test_structured_refusal_is_unavailable_and_still_billed(db_session):
     api = Api(httpx2.Response(200, json=_message("", stop_reason="refusal")))
     with pytest.raises(LLMUnavailable):

@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any, Protocol, TypeVar, cast
 
 import anthropic
-from anthropic import AsyncAnthropic, transform_schema
+from anthropic import AsyncAnthropic, not_given, transform_schema
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,8 +23,21 @@ T = TypeVar("T", bound=BaseModel)
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
-_EFFORT = {Feature.generate: "high", Feature.verify: "medium", Feature.grade: "low"}
-_MAX_TOKENS = {Feature.generate: 64_000, Feature.verify: 32_000, Feature.grade: 4_000}
+_EFFORT = {
+    Feature.generate: "high",
+    Feature.verify: "medium",
+    Feature.grade: "low",
+    Feature.exam: "high",
+}
+_MAX_TOKENS = {
+    Feature.generate: 64_000,
+    Feature.verify: 32_000,
+    Feature.grade: 4_000,
+    Feature.exam: 32_000,
+}
+# Without an explicit timeout the SDK refuses a direct call whose max_tokens could run
+# past ten minutes.
+_DIRECT_TIMEOUT_SECONDS = {Feature.exam: 900.0}
 # Two attempts of 10 s stay below the 30 s Kubernetes grace period, so a shutdown cannot
 # cut off a submit whose batch id never reaches the database.
 SUBMIT_TIMEOUT_SECONDS = 10.0
@@ -82,6 +95,10 @@ class BatchLLM(Protocol):
         schema: type[T],
         now: datetime,
     ) -> T | None: ...
+
+
+class WorkerLLM(BatchLLM, LLM, Protocol):
+    pass
 
 
 def pdf_block(data: bytes) -> dict[str, Any]:
@@ -148,6 +165,7 @@ class AnthropicLLM:
             Feature.generate: self._settings.model_generate,
             Feature.verify: self._settings.model_verify,
             Feature.grade: self._settings.model_grade,
+            Feature.exam: self._settings.model_grade,
         }[feature]
 
     def _params(
@@ -196,7 +214,10 @@ class AnthropicLLM:
         params = self._params(feature, system, content, schema)
         try:
             message = await self._client.beta.messages.create(
-                **params, fallbacks="default", betas=[FALLBACK_BETA]
+                **params,
+                fallbacks="default",
+                betas=[FALLBACK_BETA],
+                timeout=_DIRECT_TIMEOUT_SECONDS.get(feature, not_given),
             )
         except anthropic.AnthropicError as error:
             raise _api_error(error) from error

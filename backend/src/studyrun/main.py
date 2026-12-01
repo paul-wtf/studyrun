@@ -12,6 +12,7 @@ from studyrun.deps import get_settings
 from studyrun.routes import (
     booklets,
     costs,
+    exam,
     health,
     items,
     mock,
@@ -59,6 +60,7 @@ def create_app() -> FastAPI:
     api.include_router(mock.router)
     api.include_router(progress.router)
     api.include_router(preferences.router)
+    api.include_router(exam.router)
     app.include_router(api)
     return app
 

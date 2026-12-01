@@ -96,6 +96,10 @@ def extract_slice(data: bytes, first_page: int, last_page: int) -> bytes:
     return _slice(_open(data), first_page, last_page)
 
 
+def page_count(data: bytes) -> int:
+    return len(_open(data).pages)
+
+
 def split_booklet(data: bytes, *, max_pages: int, window: int) -> list[ChapterSlice]:
     reader = _open(data)
     _check_text_layer(reader)

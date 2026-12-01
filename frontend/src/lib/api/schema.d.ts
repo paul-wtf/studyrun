@@ -604,10 +604,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/subjects/{subject_id}/blueprint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Blueprint */
+        get: operations["get_blueprint_api_subjects__subject_id__blueprint_get"];
+        put?: never;
+        /** Upload Blueprint */
+        post: operations["upload_blueprint_api_subjects__subject_id__blueprint_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/subjects/{subject_id}/blueprint/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Blueprint */
+        post: operations["retry_blueprint_api_subjects__subject_id__blueprint_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AlternativeOut */
+        AlternativeOut: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+        };
         /** AnswerIn */
         AnswerIn: {
             /** Answer */
@@ -648,6 +690,48 @@ export interface components {
          * @enum {string}
          */
         AttemptStatus: "planned" | "registered" | "passed" | "failed";
+        /** BlueprintOut */
+        BlueprintOut: {
+            status: components["schemas"]["BlueprintStatus"];
+            /** Error */
+            error: string | null;
+            /** Duration Minutes */
+            duration_minutes: number | null;
+            /** Total Points */
+            total_points: number | null;
+            /** Estimated Criteria */
+            estimated_criteria: boolean;
+            /** Tasks */
+            tasks: components["schemas"]["BlueprintTaskOut"][];
+        };
+        /**
+         * BlueprintStatus
+         * @enum {string}
+         */
+        BlueprintStatus: "pending" | "ready" | "failed";
+        /** BlueprintTaskOut */
+        BlueprintTaskOut: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Points */
+            points: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "error_text" | "written";
+            /** Alternatives */
+            alternatives: components["schemas"]["AlternativeOut"][];
+        };
+        /** Body_upload_blueprint_api_subjects__subject_id__blueprint_post */
+        Body_upload_blueprint_api_subjects__subject_id__blueprint_post: {
+            /** Exam */
+            exam: string;
+            /** Guide */
+            guide?: string | null;
+        };
         /** Body_upload_booklet_api_modules__module_id__booklets_post */
         Body_upload_booklet_api_modules__module_id__booklets_post: {
             /** File */
@@ -816,6 +900,10 @@ export interface components {
             generation_budget_today: number;
             /** Generation Remaining Today */
             generation_remaining_today: number;
+            /** Exam Budget Today */
+            exam_budget_today: number;
+            /** Exam Remaining Today */
+            exam_remaining_today: number;
         };
         /** CurrentRunOut */
         CurrentRunOut: {
@@ -2663,6 +2751,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreferencesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_blueprint_api_subjects__subject_id__blueprint_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subject_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlueprintOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_blueprint_api_subjects__subject_id__blueprint_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subject_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_blueprint_api_subjects__subject_id__blueprint_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlueprintOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_blueprint_api_subjects__subject_id__blueprint_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subject_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlueprintOut"];
                 };
             };
             /** @description Validation Error */

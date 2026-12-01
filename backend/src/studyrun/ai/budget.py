@@ -10,6 +10,7 @@ from studyrun.models.db import Feature
 
 _GENERATION = {Feature.generate, Feature.verify}
 _INTERACTIVE = {Feature.grade, Feature.tutor}
+_EXAM = {Feature.exam}
 
 
 class BudgetExceeded(Exception):
@@ -25,6 +26,8 @@ async def ensure_budget(
 ) -> None:
     if feature in _GENERATION:
         group, cap = _GENERATION, Decimal(str(settings.generation_daily_budget_usd))
+    elif feature in _EXAM:
+        group, cap = _EXAM, Decimal(str(settings.daily_exam_cap_usd))
     else:
         group, cap = _INTERACTIVE, Decimal(str(settings.daily_ai_cap_usd))
     start, end = local_day_bounds(now, settings.timezone)
