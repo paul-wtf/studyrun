@@ -256,6 +256,22 @@ describe('home', () => {
     expect(nav.goto).not.toHaveBeenCalled();
   });
 
+  it('does not repeat the advice to try again when the server already gives it', async () => {
+    const detail = 'Eine neue Variante dieser Aufgabe wird gerade geschrieben. Versuch es in ein paar Minuten noch einmal.';
+    mockApi({
+      ...BASE,
+      'GET /api/practice/next': NEXT.slice(0, 1),
+      'POST /api/subjects/1/practice/b': new Response(JSON.stringify({ detail }), {
+        status: 409,
+        headers: { 'content-type': 'application/json' }
+      })
+    });
+    render(Page);
+    const card = await screen.findByRole('region', { name: 'Prüfungstraining' });
+    await userEvent.click(within(card).getByRole('button', { name: /^Üben/ }));
+    expect((await within(card).findByRole('alert')).textContent?.trim()).toBe(detail);
+  });
+
   it('leaves out exam training when nothing is recommended', async () => {
     mockApi({ ...BASE });
     render(Page);

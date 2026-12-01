@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { api, ApiError, errorText, SessionExpiredError } from '#lib/api/client.ts';
-  import { euro, points } from '#lib/format.ts';
+  import { euro, points, tryLater } from '#lib/format.ts';
   import { countdown, deDate, today } from '#lib/dates.ts';
   import { deadlinesSoon, focusSubject, nextExam, STATE_LABEL } from '#lib/plan.ts';
   import WeekDots from '#lib/components/WeekDots.svelte';
@@ -67,8 +67,7 @@
       await goto(`/practice/${handed.id}`);
     } catch (e) {
       if (e instanceof SessionExpiredError) return;
-      const later = e instanceof ApiError && e.status === 409 ? ' Versuch es später noch einmal.' : '';
-      trainingErrors = { ...trainingErrors, [t.subject_id]: errorText(e) + later };
+      trainingErrors = { ...trainingErrors, [t.subject_id]: e instanceof ApiError && e.status === 409 ? tryLater(errorText(e)) : errorText(e) };
     } finally {
       picking = null;
     }

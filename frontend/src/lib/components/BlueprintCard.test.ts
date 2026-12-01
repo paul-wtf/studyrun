@@ -31,7 +31,7 @@ describe('BlueprintCard', () => {
     const card = await screen.findByRole('region', { name: 'Musterklausur' });
     expect(await within(card).findByRole('button', { name: 'Hochladen' })).toBeDisabled();
     await userEvent.upload(within(card).getByLabelText('Klausur (PDF)'), pdf('klausur.pdf'));
-    await userEvent.upload(within(card).getByLabelText('Lösungshinweise (PDF, optional)'), pdf('loesung.pdf'));
+    await userEvent.upload(within(card).getByLabelText('Bewertungshinweise (PDF, optional)'), pdf('loesung.pdf'));
     await userEvent.click(within(card).getByRole('button', { name: 'Hochladen' }));
     expect(await within(card).findByText(/Wird ausgewertet/)).toBeInTheDocument();
     const post = calls.find((c) => c.method === 'POST');
@@ -218,6 +218,31 @@ describe('BlueprintCard', () => {
     expect(await screen.findByText(/Die nächste Variante wird gerade erzeugt\. Versuch es später noch einmal\./)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Aufgabe üben: Fehlertext' }));
     await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/practice/9'));
+  });
+
+  it('does not repeat the advice to try again when the server already gives it', async () => {
+    const detail = 'Eine neue Variante dieser Aufgabe wird gerade geschrieben. Versuch es in ein paar Minuten noch einmal.';
+    mockApi({
+      'GET /api/subjects/1/blueprint': blueprint(),
+      'POST /api/subjects/1/practice/a': () => json(409, { detail }),
+      'POST /api/subjects/1/practice-exams': () => json(409, { detail: `Aufgabe „Fehlertext“: ${detail}` }),
+      'GET /api/subjects/1/practice-exams': [examSummary()]
+    });
+    render(BlueprintCard, { subjectId: 1 });
+    await userEvent.click(await screen.findByRole('button', { name: 'Aufgabe üben: Fehlertext' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(detail);
+    await userEvent.click(screen.getByRole('button', { name: 'Probeklausur starten' }));
+    await vi.waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+    expect(screen.getAllByRole('alert')[1].textContent).toBe(`Aufgabe „Fehlertext“: ${detail}`);
+  });
+
+  it('calls the marking guide by the name the server uses', async () => {
+    mockApi({ 'GET /api/subjects/1/blueprint': blueprint({ estimated_criteria: true }) });
+    render(BlueprintCard, { subjectId: 1 });
+    expect(await screen.findByText('Ohne Bewertungshinweise sind die Bewertungskriterien geschätzt.')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('Andere Musterklausur hochladen'));
+    expect(screen.getByLabelText('Bewertungshinweise (PDF, optional)')).toBeInTheDocument();
+    expect(screen.queryByText(/Lösungshinweis/)).not.toBeInTheDocument();
   });
 
   it('replaces a ready blueprint with a new upload', async () => {

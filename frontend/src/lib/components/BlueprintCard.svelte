@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { api, ApiError, errorText, SessionExpiredError } from '#lib/api/client.ts';
   import type { Blueprint, BlueprintTask, PracticeExam, PracticeExamSummary, PracticeTask } from '#lib/api/models.ts';
-  import { points } from '#lib/format.ts';
+  import { points, tryLater } from '#lib/format.ts';
   import { pollDelay } from '#lib/poll.ts';
 
   let { subjectId, openExamId = null }: { subjectId: number; openExamId?: number | null } = $props();
@@ -115,8 +115,7 @@
       await goto(`/practice/${handed.id}`);
     } catch (e) {
       if (e instanceof SessionExpiredError) return;
-      const later = e instanceof ApiError && e.status === 409 ? ' Versuch es später noch einmal.' : '';
-      taskErrors = { ...taskErrors, [task.key]: errorText(e) + later };
+      taskErrors = { ...taskErrors, [task.key]: e instanceof ApiError && e.status === 409 ? tryLater(errorText(e)) : errorText(e) };
     } finally {
       picking = null;
     }
@@ -136,7 +135,7 @@
           .then((all) => all.find((x) => x.finished_at === null))
           .catch(() => undefined);
         if (running) return void (await goto(`/exam/${running.id}`));
-        examError = `${errorText(e)} Versuch es später noch einmal.`;
+        examError = tryLater(errorText(e));
       } else examError = errorText(e);
     } finally {
       starting = false;
@@ -160,7 +159,7 @@
       <input type="file" accept="application/pdf" disabled={uploading} onchange={(e) => { exam = e.currentTarget.files?.[0] ?? null; uploadError = ''; }} />
     </label>
     <label>
-      Lösungshinweise (PDF, optional)
+      Bewertungshinweise (PDF, optional)
       <input type="file" accept="application/pdf" disabled={uploading} onchange={(e) => { guide = e.currentTarget.files?.[0] ?? null; uploadError = ''; }} />
     </label>
     <button type="submit" class="primary" disabled={uploading || !exam}>{uploading ? 'Wird hochgeladen …' : 'Hochladen'}</button>
@@ -184,7 +183,7 @@
     <p class="muted">Wird geladen …</p>
   {:else if blueprint === null}
     <p class="muted">
-      Lade eine alte Klausur hoch, am besten mit Lösungshinweisen oder Erwartungshorizont. Ihre Aufgaben werden zu
+      Lade eine alte Klausur hoch, am besten mit Bewertungshinweisen oder Erwartungshorizont. Ihre Aufgaben werden zu
       Übungsaufgaben, danach kommen neue Varianten derselben Art.
     </p>
     {@render uploadForm()}
@@ -195,7 +194,7 @@
     {:else if blueprint.status === 'ready'}
       {#if facts}<p class="muted">{facts}</p>{/if}
       {#if blueprint.estimated_criteria}
-        <p class="muted">Ohne Lösungshinweise sind die Bewertungskriterien geschätzt.</p>
+        <p class="muted">Ohne Bewertungshinweise sind die Bewertungskriterien geschätzt.</p>
       {/if}
       <ul class="tasks" aria-label="Aufgaben">
         {#each blueprint.tasks as task (task.key)}
