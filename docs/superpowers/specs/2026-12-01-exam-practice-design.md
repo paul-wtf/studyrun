@@ -43,11 +43,12 @@ per task. Paul has both for every subject and writes the exams by hand.
 
 - **Blueprint.** Table `exam_blueprints` (one current per subject; a
   re-upload creates a new row and marks the old one replaced): the two PDFs
-  (deferred `bytea`, at most 10 MiB and 100 pages together), `status`
+  (deferred `bytea`, at most 10 MiB each and 100 pages together), `status`
   (`pending`, `ready`, `failed`), `error`, `waiting_reason`,
   `duration_minutes`, `total_points` and `tasks` (JSONB). A task has `key`
   (non-empty, at most 64 characters, no `/`), `title`, `points`, `kind`
-  (`error_text` or `written`), a shared `intro` and `alternatives` (a task
+  (`error_text` or `written`), shared `instructions` (the payload calls
+  them `intro`) and `alternatives` (a task
   like "report or process description" has two; the exam picks one, the
   candidate can't choose). Every alternative the documents name is listed,
   with its own `instructions` and, where the documents have one, its sample
