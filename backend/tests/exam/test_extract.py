@@ -11,6 +11,7 @@ from studyrun.ai.budget import BudgetExceeded
 from studyrun.ai.ledger import record_call
 from studyrun.ai.llm import LLMBusy, LLMUnavailable
 from studyrun.ai.pricing import Usage
+from studyrun.exam import extract
 from studyrun.exam.extract import (
     BUSY_TOO_LONG,
     UNEXPECTED_ERROR,
@@ -159,6 +160,12 @@ def _without_material() -> Blueprint:
     return blueprint(tasks=[error_task(), written])
 
 
+def _alternative_key(key: str) -> Blueprint:
+    written = written_task()
+    written.alternatives[0].key = key
+    return blueprint(tasks=[error_task(), written])
+
+
 def _error_text(**changes) -> Blueprint:
     task = error_task()
     for field, value in changes.items():
@@ -182,6 +189,27 @@ def _error_text(**changes) -> Blueprint:
             "Die Kriterien von Aufgabe „Fehler korrigieren“ ergeben 4 statt 4,5 Punkte.",
         ),
         (blueprint(duration_minutes=0), "Die Musterklausur nennt keine Bearbeitungszeit."),
+        (blueprint(duration_minutes=601), "Die Bearbeitungszeit ist länger als 600 Minuten."),
+        (
+            blueprint(tasks=[error_task(points=0)], total_points=0),
+            "Die Musterklausur nennt keine Punktzahl.",
+        ),
+        (blueprint(total_points=10_000.5), "Die Musterklausur hat mehr als 10.000 Punkte."),
+        (
+            blueprint(tasks=[error_task(key="1/2"), written_task()]),
+            "Aufgabe „Fehler korrigieren“ hat keinen brauchbaren Schlüssel.",
+        ),
+        (
+            blueprint(tasks=[error_task(key=" "), written_task()]),
+            "Aufgabe „Fehler korrigieren“ hat keinen brauchbaren Schlüssel.",
+        ),
+        (
+            _alternative_key("b" * 65),
+            (
+                "Eine Variante von Aufgabe „Bericht oder Vorgangsbeschreibung“ hat keinen "
+                "brauchbaren Schlüssel."
+            ),
+        ),
         (blueprint(tasks=[], total_points=0), "In der Musterklausur wurden keine Aufgaben"),
         (
             blueprint(tasks=[error_task(), error_task(points=16, key="a")]),
@@ -332,11 +360,20 @@ async def test_an_unexpected_error_fails_with_a_general_message(db_session, capl
     assert "blueprint" in caplog.text
 
 
-async def test_a_blueprint_that_cannot_be_stored_fails_and_keeps_its_cost(db_session, caplog):
+async def test_a_blueprint_that_cannot_be_stored_fails_and_keeps_its_cost(
+    db_session, caplog, monkeypatch
+):
     subject = await make_subject(db_session, "Deutsch")
     row = await make_blueprint(db_session, subject)
-    llm = FakeLLM([blueprint(tasks=[error_task(), written_task(key="b" * 65)])])
+    llm = FakeLLM([blueprint()])
     answer = llm.structured
+
+    async def broken(session, stored, extracted, *, estimated):
+        stored.tasks = [{"key": "halb"}]
+        await session.flush()
+        raise RuntimeError("Datenbank weg")
+
+    monkeypatch.setattr(extract, "store_blueprint", broken)
 
     async def billed(**kwargs):
         await record_call(

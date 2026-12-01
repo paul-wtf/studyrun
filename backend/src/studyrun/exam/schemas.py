@@ -9,6 +9,10 @@ TaskKind = Literal["error_text", "written"]
 ErrorKind = Literal["spelling", "punctuation", "grammar"]
 
 POINTS_TOLERANCE = 0.05
+# Keys end up in String(64) columns and in URL paths; points in Numeric(6, 1).
+KEY_MAX_CHARS = 64
+MAX_TOTAL_POINTS = 10_000
+MAX_DURATION_MINUTES = 600
 
 
 class Criterion(BaseModel):
@@ -92,8 +96,18 @@ def _check_error_text(name: str, alternative: Alternative) -> None:
             )
 
 
+def _usable_key(key: str) -> bool:
+    return bool(key.strip()) and len(key) <= KEY_MAX_CHARS and "/" not in key
+
+
 def _check_task(task: BlueprintTask) -> None:
     name = f"„{task.title}“"
+    if not _usable_key(task.key):
+        raise BlueprintInvalid(f"Aufgabe {name} hat keinen brauchbaren Schlüssel.")
+    if not all(_usable_key(alt.key) for alt in task.alternatives):
+        raise BlueprintInvalid(
+            f"Eine Variante von Aufgabe {name} hat keinen brauchbaren Schlüssel."
+        )
     if task.points <= 0:
         raise BlueprintInvalid(f"Aufgabe {name} hat keine Punkte.")
     if not task.alternatives:
@@ -172,8 +186,16 @@ class ErrorTextGrading(BaseModel):
 def check_blueprint(blueprint: Blueprint) -> Blueprint:
     if blueprint.duration_minutes <= 0:
         raise BlueprintInvalid("Die Musterklausur nennt keine Bearbeitungszeit.")
+    if blueprint.duration_minutes > MAX_DURATION_MINUTES:
+        raise BlueprintInvalid(
+            f"Die Bearbeitungszeit ist länger als {MAX_DURATION_MINUTES} Minuten."
+        )
     if not blueprint.tasks:
         raise BlueprintInvalid("In der Musterklausur wurden keine Aufgaben gefunden.")
+    if blueprint.total_points <= 0:
+        raise BlueprintInvalid("Die Musterklausur nennt keine Punktzahl.")
+    if blueprint.total_points > MAX_TOTAL_POINTS:
+        raise BlueprintInvalid("Die Musterklausur hat mehr als 10.000 Punkte.")
     if len({task.key for task in blueprint.tasks}) != len(blueprint.tasks):
         raise BlueprintInvalid("Zwei Aufgaben haben denselben Schlüssel.")
     task_sum = sum(task.points for task in blueprint.tasks)
