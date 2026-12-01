@@ -112,6 +112,46 @@ describe('practice exam page', () => {
     expect(within(second).getByText('Dein getippter Entwurf wird mit den Fotos abgegeben.')).toBeInTheDocument();
   });
 
+  it('trusts the server when the device clock runs behind', async () => {
+    const late = practiceExam({
+      expired: true,
+      entries: [
+        { task: errorTask(), answer: null },
+        { task: writtenTask(), answer: answer({ id: 60, practice_exam_id: 30 }) }
+      ]
+    });
+    let sent = false;
+    mockApi({
+      'GET /api/practice-exams/30': () => (sent ? late : practiceExam()),
+      'POST /api/exam-tasks/7/answers': () => {
+        sent = true;
+        return json(202, { id: 60, status: 'submitted' });
+      }
+    });
+    render(Page);
+    const second = await task(2, 'Bericht oder Stellungnahme');
+    await userEvent.type(within(second).getByRole('textbox', { name: 'Antwort' }), 'Text');
+    await userEvent.click(within(second).getByRole('button', { name: 'Abgeben' }));
+    expect(await screen.findByText(/Die Zeit ist um/)).toBeInTheDocument();
+    expect(within(await task(1, 'Fehlertext')).getByText('Nicht abgegeben')).toBeInTheDocument();
+  });
+
+  it('starts an exam the server calls expired in photo mode even if the clock says otherwise', async () => {
+    mockApi({ 'GET /api/practice-exams/30': practiceExam({ expired: true }) });
+    render(Page);
+    const second = await task(2, 'Bericht oder Stellungnahme');
+    expect(within(second).queryByRole('textbox', { name: 'Antwort' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Die Zeit ist um/)).toBeInTheDocument();
+  });
+
+  it('returns focus to the hand-in button when the learner keeps working', async () => {
+    mockApi({ 'GET /api/practice-exams/30': practiceExam() });
+    render(Page);
+    await userEvent.click(await screen.findByRole('button', { name: 'Probeklausur abgeben' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Weiter bearbeiten' }));
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Probeklausur abgeben' })).toHaveFocus());
+  });
+
   it('hands the exam in on its own once the grace time is over', async () => {
     vi.setSystemTime(new Date('2026-12-01T11:20:00Z'));
     const { calls } = mockApi({
@@ -183,6 +223,23 @@ describe('practice exam page', () => {
     await userEvent.click(within(second).getByRole('button', { name: 'Nochmal bewerten' }));
     expect(await screen.findByText(/Wird bewertet/)).toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST' && c.path === '/api/exam-answers/60/retry')).toBe(true);
+  });
+
+  it('shows a refused retry only at the task it belongs to', async () => {
+    const broken = finished({ passed: null });
+    broken.entries = broken.entries.map((e, i) => ({
+      ...e,
+      answer: answer({ id: 60 + i, task_id: e.task.id, practice_exam_id: 30, status: 'failed', error: 'Die Bewertung ist fehlgeschlagen.' })
+    }));
+    mockApi({
+      'GET /api/practice-exams/30': broken,
+      'POST /api/exam-answers/60/retry': () => json(409, { detail: 'Die Antwort wird schon bewertet.' })
+    });
+    render(Page);
+    const first = await task(1, 'Fehlertext');
+    await userEvent.click(within(first).getByRole('button', { name: 'Nochmal bewerten' }));
+    expect(await within(first).findByText('Die Antwort wird schon bewertet.')).toBeInTheDocument();
+    expect(within(await task(2, 'Bericht oder Stellungnahme')).queryByText('Die Antwort wird schon bewertet.')).not.toBeInTheDocument();
   });
 
   it('says when the exam cannot be loaded', async () => {

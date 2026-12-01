@@ -47,7 +47,7 @@
     <section class="card stack" aria-label="Limits">
       <p><span>Tageslimit für Bewertung und Tutor: {usd(costs.cap_today)}</span><br /><span class="muted">Noch frei: {usd(costs.remaining_today)}</span></p>
       <p><span>Erzeugungsbudget heute: {usd(costs.generation_budget_today)}</span><br /><span class="muted">Noch frei: {usd(costs.generation_remaining_today)}</span></p>
-      <p><span>Budget für Prüfungstraining heute:{usd(costs.exam_budget_today)}</span><br /><span class="muted">Noch frei: {usd(costs.exam_remaining_today)}</span></p>
+      <p><span>Budget für Prüfungstraining heute: {usd(costs.exam_budget_today)}</span><br /><span class="muted">Noch frei: {usd(costs.exam_remaining_today)}</span></p>
     </section>
   {/if}
 </div>

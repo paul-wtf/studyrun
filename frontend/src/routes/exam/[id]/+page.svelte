@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { page } from '$app/state';
   import { api, errorText, SessionExpiredError } from '#lib/api/client.ts';
   import type { ExamAnswer, PracticeExam } from '#lib/api/models.ts';
@@ -21,7 +21,8 @@
   let finishing = $state(false);
   let finishError = $state('');
   let retrying = $state<number | null>(null);
-  let retryError = $state('');
+  let retryError = $state<{ answerId: number; text: string } | null>(null);
+  let handInButton = $state<HTMLButtonElement | null>(null);
   let announcement = $state('');
   let confirmBox = $state<HTMLElement | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -47,7 +48,9 @@
 
   async function refresh() {
     try {
-      show(await api.get<PracticeExam>(`/api/practice-exams/${id}`));
+      const fresh = await api.get<PracticeExam>(`/api/practice-exams/${id}`);
+      if (fresh.expired) timeUp = true;
+      show(fresh);
       error = '';
     } catch (e) {
       if (e instanceof SessionExpiredError) return;
@@ -72,15 +75,21 @@
 
   async function regrade(answer: ExamAnswer) {
     retrying = answer.id;
-    retryError = '';
+    retryError = null;
     try {
       await api.post<ExamAnswer>(`/api/exam-answers/${answer.id}/retry`);
       await refresh();
     } catch (e) {
-      if (!(e instanceof SessionExpiredError)) retryError = errorText(e);
+      if (!(e instanceof SessionExpiredError)) retryError = { answerId: answer.id, text: errorText(e) };
     } finally {
       retrying = null;
     }
+  }
+
+  async function keepWorking() {
+    confirming = false;
+    await tick();
+    handInButton?.focus();
   }
 
   const blank = (a: ExamAnswer) => !a.text && !a.lines?.length && a.pages === 0;
@@ -89,10 +98,9 @@
     void (async () => {
       try {
         const fresh = await api.get<PracticeExam>(`/api/practice-exams/${id}`);
-        show(fresh);
-        if (fresh.finished_at) return;
         timeUp = fresh.expired || Date.now() >= Date.parse(fresh.deadline);
-        if (Date.now() >= Date.parse(fresh.answers_until)) await finish();
+        show(fresh);
+        if (!fresh.finished_at && Date.now() >= Date.parse(fresh.answers_until)) await finish();
       } catch (e) {
         if (!(e instanceof SessionExpiredError)) error = errorText(e);
       }
@@ -183,12 +191,12 @@
           Danach kannst du nichts mehr ändern.
         </p>
         <div class="pair">
-          <button type="button" onclick={() => (confirming = false)}>Weiter bearbeiten</button>
+          <button type="button" onclick={keepWorking}>Weiter bearbeiten</button>
           <button type="button" class="primary" disabled={finishing} onclick={finish}>Jetzt abgeben</button>
         </div>
       </div>
     {:else}
-      <button type="button" class="primary block" disabled={finishing} onclick={() => (confirming = true)}>Probeklausur abgeben</button>
+      <button type="button" class="primary block" disabled={finishing} bind:this={handInButton} onclick={() => (confirming = true)}>Probeklausur abgeben</button>
     {/if}
     {#if finishError}<p class="error" role="alert">{finishError}</p>{/if}
   {:else if exam}
@@ -223,7 +231,7 @@
           <div class="card stack">
             <p class="error" role="alert">{entry.answer.error ?? 'Die Bewertung ist fehlgeschlagen.'}</p>
             <button type="button" class="primary" disabled={retrying !== null} onclick={() => entry.answer && regrade(entry.answer)}>Nochmal bewerten</button>
-            {#if retryError && retrying === null}<p class="error" role="alert">{retryError}</p>{/if}
+            {#if retryError?.answerId === entry.answer.id}<p class="error" role="alert">{retryError.text}</p>{/if}
           </div>
         {:else}
           <p class="note status">Wird bewertet …</p>

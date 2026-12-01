@@ -48,7 +48,7 @@ describe('costs page', () => {
     expect(within(today).getByText('Prüfungstraining (Aufgaben)').nextElementSibling).toHaveTextContent('0,20 $');
     const month = screen.getByRole('region', { name: 'Dieser Monat' });
     expect(within(month).getByText('Prüfungstraining (Bewertung)').nextElementSibling).toHaveTextContent('0,00 $');
-    expect(screen.getByText(/Budget für Prüfungstraining/).parentElement).toHaveTextContent('2,00 $');
-    expect(screen.getByText(/Budget für Prüfungstraining/).parentElement).toHaveTextContent('1,40 $');
+    const budget = screen.getByText('Budget für Prüfungstraining heute: 2,00 $');
+    expect(budget.parentElement).toHaveTextContent('Noch frei: 1,40 $');
   });
 });
