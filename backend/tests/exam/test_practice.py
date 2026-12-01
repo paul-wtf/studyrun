@@ -52,6 +52,16 @@ async def test_the_sample_comes_first(db_session):
     assert task.handed_out_at is None
 
 
+async def test_of_several_unanswered_samples_the_first_is_handed_out_every_time(db_session):
+    subject = await make_subject(db_session, "Deutsch")
+    row = await make_ready_blueprint(db_session, subject, blueprint())
+    first = await sample(db_session, row, "b", "b1")
+
+    for seed in range(4):
+        task = await task_to_practise(db_session, row, "b", random.Random(seed), NOW)
+        assert task.id == first.id
+
+
 async def test_after_the_sample_the_stock_hands_out_an_untried_alternative(db_session):
     _, row = await _setup(db_session)
     await make_answer(db_session, await sample(db_session, row, "b"), text="Bericht")
@@ -263,11 +273,18 @@ def test_subjects_qualify_in_their_study_window_or_eight_weeks_before_the_sittin
         PlanEntry(5, "passed", TODAY + timedelta(days=3)),
         PlanEntry(6, "open"),
         PlanEntry(7, "registered", TODAY - timedelta(days=1)),
+        PlanEntry(
+            8, "open", date(2027, 3, 1), study_from=TODAY - timedelta(days=9), study_until=TODAY
+        ),
+        PlanEntry(9, "open", TODAY + timedelta(weeks=4)),
+        PlanEntry(10, "needs_result", TODAY + timedelta(weeks=1)),
     ]
 
     assert eligible_subjects(Plan(entries, [], []), TODAY) == {
         1: date(2027, 6, 1),
         2: TODAY + timedelta(weeks=8),
+        8: date(2027, 3, 1),
+        9: TODAY + timedelta(weeks=4),
     }
 
 

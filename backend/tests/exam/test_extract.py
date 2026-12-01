@@ -267,7 +267,10 @@ async def test_a_busy_api_leaves_the_blueprint_pending_for_the_next_tick(db_sess
     row = await _reloaded(db_session, row)
     assert (row.status, row.error) == (BlueprintStatus.pending, None)
     assert (row.waiting_reason, row.waiting_since) == (WAITING_FOR_API, NOW)
-    assert await pending_blueprints(db_session, DAY_START) == [row.id]
+    assert row.retry_at == NOW + timedelta(minutes=1)
+    assert await pending_blueprints(db_session, DAY_START, NOW + timedelta(seconds=59)) == []
+    later = NOW + timedelta(seconds=60)
+    assert await pending_blueprints(db_session, DAY_START, later) == [row.id]
 
 
 async def test_a_blueprint_busy_for_a_while_keeps_waiting_since_the_first_refusal(db_session):
@@ -312,8 +315,9 @@ async def test_an_exhausted_budget_waits_until_tomorrow(db_session):
     assert (row.status, row.error) == (BlueprintStatus.pending, None)
     assert (row.waiting_reason, row.waiting_since) == (WAITING_FOR_BUDGET, NOW)
     assert await _tasks(db_session) == []
-    assert await pending_blueprints(db_session, DAY_START) == []
-    assert await pending_blueprints(db_session, DAY_START + timedelta(days=1)) == [row.id]
+    assert await pending_blueprints(db_session, DAY_START, NOW) == []
+    tomorrow = DAY_START + timedelta(days=1)
+    assert await pending_blueprints(db_session, tomorrow, NOW + timedelta(days=1)) == [row.id]
 
 
 async def test_an_unexpected_error_fails_with_a_general_message(db_session, caplog):
@@ -404,7 +408,7 @@ async def test_pending_blueprints_skips_replaced_finished_and_waiting_ones(db_se
         waiting_since=DAY_START - timedelta(hours=1),
     )
 
-    assert await pending_blueprints(db_session, DAY_START) == [
+    assert await pending_blueprints(db_session, DAY_START, NOW) == [
         current.id,
         other.id,
         busy.id,

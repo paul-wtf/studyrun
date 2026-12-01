@@ -378,15 +378,23 @@ async def test_answers_in_a_practice_exam_replace_each_other_until_the_time_is_u
     task_id = exam["entries"][1]["task"]["id"]
 
     first = await client.post(f"/api/exam-tasks/{task_id}/answers", json={"text": "Entwurf"})
-    clock.now = NOW + timedelta(minutes=100)
+    clock.now = NOW + timedelta(minutes=90)
+    typed = await client.post(f"/api/exam-tasks/{task_id}/answers", json={"text": "zu spät"})
+    typed_form = await client.post(
+        f"/api/exam-tasks/{task_id}/answers", files={"text": (None, "auch")}
+    )
+    clock.now = NOW + timedelta(minutes=105)
     second = await client.post(
         f"/api/exam-tasks/{task_id}/answers", files=[("images", ("s.png", PNG, "image/png"))]
     )
-    clock.now = NOW + timedelta(minutes=106)
-    late = await client.post(f"/api/exam-tasks/{task_id}/answers", json={"text": "zu spät"})
+    clock.now = NOW + timedelta(minutes=105, seconds=1)
+    late = await client.post(
+        f"/api/exam-tasks/{task_id}/answers", files=[("images", ("s.png", PNG, "image/png"))]
+    )
 
     assert (first.status_code, second.status_code) == (202, 202)
-    assert (late.status_code, late.json()["detail"]) == (409, "Zeit abgelaufen")
+    for refused in (typed, typed_form, late):
+        assert (refused.status_code, refused.json()["detail"]) == (409, "Zeit abgelaufen")
     answers = (await db_session.scalars(select(ExamAnswer))).all()
     assert [(a.id, a.practice_exam_id) for a in answers] == [(second.json()["id"], exam["id"])]
     shown = (await client.get(f"/api/practice-exams/{exam['id']}")).json()
@@ -442,6 +450,23 @@ async def test_finishing_a_practice_exam_grades_it_against_the_pass_mark(
         }
     ]
     assert (await client.post(f"/api/practice-exams/{exam['id']}/finish")).status_code == 200
+
+
+async def test_a_task_of_a_finished_practice_exam_takes_no_more_answers(
+    api, clock, db_session, ready
+):
+    client, _ = api
+    subject, _ = ready
+    exam = (await client.post(f"/api/subjects/{subject.id}/practice-exams")).json()
+    await client.post(f"/api/practice-exams/{exam['id']}/finish")
+    task_id = exam["entries"][1]["task"]["id"]
+
+    resp = await client.post(f"/api/exam-tasks/{task_id}/answers", json={"text": "nachher"})
+
+    assert (resp.status_code, resp.json()["detail"]) == (
+        409,
+        "Die Probeklausur ist bereits beendet.",
+    )
 
 
 async def test_a_long_forgotten_practice_exam_is_finished_when_a_new_one_starts(

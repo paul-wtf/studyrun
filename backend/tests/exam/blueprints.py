@@ -161,16 +161,17 @@ async def make_generated(
     return task
 
 
-async def sample(session: AsyncSession, row: ExamBlueprint, task_key: str) -> ExamTask:
-    return (
-        await session.scalars(
-            select(ExamTask).where(
-                ExamTask.blueprint_id == row.id,
-                ExamTask.task_key == task_key,
-                ExamTask.source == ExamTaskSource.sample,
-            )
-        )
-    ).one()
+async def sample(
+    session: AsyncSession, row: ExamBlueprint, task_key: str, alternative: str | None = None
+) -> ExamTask:
+    stmt = select(ExamTask).where(
+        ExamTask.blueprint_id == row.id,
+        ExamTask.task_key == task_key,
+        ExamTask.source == ExamTaskSource.sample,
+    )
+    if alternative is not None:
+        stmt = stmt.where(ExamTask.alternative == alternative)
+    return (await session.scalars(stmt)).one()
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"erfundenes Bild"

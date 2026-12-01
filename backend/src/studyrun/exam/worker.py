@@ -50,13 +50,13 @@ async def _generate(factory: Factory, llm: LLM, task_id: int, now: datetime) -> 
 async def build_tick(factory: Factory, llm: LLM, settings: Settings, now: datetime) -> None:
     day_start, _ = local_day_bounds(now, settings.timezone)
     async with factory() as session:
-        blueprints = await pending_blueprints(session, day_start)
+        blueprints = await pending_blueprints(session, day_start, now)
     for blueprint_id in blueprints:
         await _extract(factory, llm, blueprint_id, now)
     async with factory() as session:
         await refill_stock(session, now)
         await session.commit()
-        tasks = await generating_tasks(session, day_start)
+        tasks = await generating_tasks(session, day_start, now)
     for task_id in tasks:
         await _generate(factory, llm, task_id, now)
 
@@ -92,7 +92,7 @@ async def _grade(
 async def grade_tick(factory: Factory, llm: LLM, settings: Settings, now: datetime) -> None:
     day_start, _ = local_day_bounds(now, settings.timezone)
     async with factory() as session:
-        answers = await gradable_answers(session, day_start)
+        answers = await gradable_answers(session, day_start, now)
     for answer_id in answers:
         await _grade(factory, llm, settings, answer_id, now)
 

@@ -18,7 +18,7 @@ from studyrun.exam.schemas import (
     check_variant,
     stored_task,
 )
-from studyrun.exam.waiting import BUSY_TOO_LONG, busy_since
+from studyrun.exam.waiting import BUSY_RETRY, BUSY_TOO_LONG, busy_since
 from studyrun.models.db import (
     BlueprintStatus,
     Booklet,
@@ -63,9 +63,11 @@ def _needs_variant(rows: list[ExamTask], now: datetime) -> bool:
     ):
         return False
     failures = [
-        r.created_at
+        r.failed_at
         for r in rows
-        if r.status == ExamTaskStatus.failed and r.created_at > now - timedelta(days=1)
+        if r.status == ExamTaskStatus.failed
+        and r.failed_at is not None
+        and r.failed_at > now - timedelta(days=1)
     ]
     if len(failures) >= MAX_FAILURES_PER_DAY:
         return False
@@ -110,7 +112,7 @@ async def refill_stock(session: AsyncSession, now: datetime) -> None:
     await session.flush()
 
 
-async def generating_tasks(session: AsyncSession, day_start: datetime) -> list[int]:
+async def generating_tasks(session: AsyncSession, day_start: datetime, now: datetime) -> list[int]:
     ids = await session.scalars(
         select(ExamTask.id)
         .join(ExamBlueprint, ExamBlueprint.id == ExamTask.blueprint_id)
@@ -123,6 +125,7 @@ async def generating_tasks(session: AsyncSession, day_start: datetime) -> list[i
                 ExamTask.waiting_since < day_start,
                 ExamTask.waiting_reason == WAITING_FOR_API,
             ),
+            or_(ExamTask.retry_at.is_(None), ExamTask.retry_at <= now),
         )
         .order_by(ExamTask.id)
     )
@@ -186,17 +189,26 @@ async def _load(session: AsyncSession, task_id: int) -> tuple[ExamTask, ExamBlue
     return None if row is None else (row[0], row[1])
 
 
-async def _fail(session: AsyncSession, task: ExamTask, message: str) -> None:
+async def _fail(session: AsyncSession, task: ExamTask, message: str, now: datetime) -> None:
     task.status = ExamTaskStatus.failed
     task.error = message
+    task.failed_at = now
     task.waiting_reason = None
     task.waiting_since = None
+    task.retry_at = None
     await session.flush()
 
 
-async def _wait(session: AsyncSession, task: ExamTask, reason: str, since: datetime) -> None:
+async def _wait(
+    session: AsyncSession,
+    task: ExamTask,
+    reason: str,
+    since: datetime,
+    retry_at: datetime | None = None,
+) -> None:
     task.waiting_reason = reason
     task.waiting_since = since
+    task.retry_at = retry_at
     await session.flush()
 
 
@@ -207,7 +219,7 @@ async def generate_task(session: AsyncSession, llm: LLM, task_id: int, now: date
     task, blueprint = loaded
     spec = blueprint_task(blueprint, task.task_key)
     if spec is None:
-        await _fail(session, task, GENERATION_FAILED)
+        await _fail(session, task, GENERATION_FAILED, now)
         return
     try:
         produced = await llm.structured(
@@ -229,16 +241,16 @@ async def generate_task(session: AsyncSession, llm: LLM, task_id: int, now: date
     except LLMBusy:
         since = busy_since(task.waiting_reason, task.waiting_since, WAITING_FOR_API, now)
         if since is None:
-            await _fail(session, task, BUSY_TOO_LONG)
+            await _fail(session, task, BUSY_TOO_LONG, now)
         else:
-            await _wait(session, task, WAITING_FOR_API, since)
+            await _wait(session, task, WAITING_FOR_API, since, now + BUSY_RETRY)
         return
     except LLMUnavailable as error:
-        await _fail(session, task, error.reason)
+        await _fail(session, task, error.reason, now)
         return
     except Exception:
         log.exception("could not generate exam task %s", task_id)
-        await _fail(session, task, GENERATION_FAILED)
+        await _fail(session, task, GENERATION_FAILED, now)
         return
 
     try:
@@ -249,9 +261,10 @@ async def generate_task(session: AsyncSession, llm: LLM, task_id: int, now: date
             task.error = None
             task.waiting_reason = None
             task.waiting_since = None
+            task.retry_at = None
             await session.flush()
     except BlueprintInvalid as error:
-        await _fail(session, task, error.message_de)
+        await _fail(session, task, error.message_de, now)
     except Exception:
         log.exception("could not store exam task %s", task_id)
-        await _fail(session, task, GENERATION_FAILED)
+        await _fail(session, task, GENERATION_FAILED, now)

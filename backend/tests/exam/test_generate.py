@@ -120,11 +120,17 @@ async def test_a_failed_variant_is_retried_after_an_hour(db_session):
     subject = await make_subject(db_session, "Deutsch")
     row = await make_ready_blueprint(db_session, subject)
     failed = ExamTaskStatus.failed
-    await make_generated(db_session, row, "a", "a1", status=failed, created_at=NOW)
-    await make_generated(db_session, row, "b", "b1", status=failed, created_at=NOW)
-    await make_generated(
-        db_session, row, "b", "b2", status=failed, created_at=NOW - timedelta(hours=2)
-    )
+    long_ago = NOW - timedelta(hours=3)
+    for key, alternative, failed_at in (("a", "a1", NOW), ("b", "b1", NOW), ("b", "b2", long_ago)):
+        await make_generated(
+            db_session,
+            row,
+            key,
+            alternative,
+            status=failed,
+            created_at=long_ago,
+            failed_at=failed_at,
+        )
 
     await refill_stock(db_session, NOW + timedelta(minutes=30))
 
@@ -147,7 +153,8 @@ async def test_three_failures_in_a_day_stop_the_retries(db_session):
             "a",
             "a1",
             status=ExamTaskStatus.failed,
-            created_at=NOW - timedelta(hours=hours),
+            created_at=NOW - timedelta(hours=30),
+            failed_at=NOW - timedelta(hours=hours),
         )
 
     await refill_stock(db_session, NOW)
@@ -246,6 +253,7 @@ async def test_an_unavailable_model_or_an_unexpected_error_fails_the_variant(db_
         "Claude hat die Anfrage abgelehnt.",
     )
     assert (second.status, second.error) == (ExamTaskStatus.failed, GENERATION_FAILED)
+    assert (first.failed_at, second.failed_at) == (NOW, NOW)
     assert "kaputt" not in (second.error or "")
     assert "could not generate exam task" in caplog.text
 
@@ -258,12 +266,17 @@ async def test_a_busy_api_keeps_the_variant_waiting_for_two_hours_at_most(db_ses
     llm = FakeLLM([busy, busy, busy])
 
     await generate_task(db_session, llm, task.id, NOW)
+
+    assert await generating_tasks(db_session, DAY_START, NOW + timedelta(seconds=59)) == []
+    later = NOW + timedelta(seconds=60)
+    assert await generating_tasks(db_session, DAY_START, later) == [task.id]
+
     await generate_task(db_session, llm, task.id, NOW + timedelta(hours=1))
 
     task = await _reloaded(db_session, task)
     assert task.status == ExamTaskStatus.generating
     assert (task.waiting_reason, task.waiting_since) == (WAITING_FOR_API, NOW)
-    assert await generating_tasks(db_session, DAY_START) == [task.id]
+    assert task.retry_at == NOW + timedelta(hours=1, minutes=1)
 
     await generate_task(db_session, llm, task.id, NOW + timedelta(hours=2, minutes=1))
 
@@ -283,8 +296,9 @@ async def test_an_exhausted_budget_waits_until_tomorrow(db_session):
     task = await _reloaded(db_session, task)
     assert task.status == ExamTaskStatus.generating
     assert (task.waiting_reason, task.waiting_since) == (WAITING_FOR_BUDGET, NOW)
-    assert await generating_tasks(db_session, DAY_START) == []
-    assert await generating_tasks(db_session, DAY_START + timedelta(days=1)) == [task.id]
+    assert await generating_tasks(db_session, DAY_START, NOW) == []
+    tomorrow = DAY_START + timedelta(days=1)
+    assert await generating_tasks(db_session, tomorrow, NOW + timedelta(days=1)) == [task.id]
 
 
 async def test_only_generating_tasks_of_current_blueprints_are_listed(db_session):
@@ -299,4 +313,4 @@ async def test_only_generating_tasks_of_current_blueprints_are_listed(db_session
     ]
     await make_generated(db_session, other, "b", "b1")
 
-    assert await generating_tasks(db_session, DAY_START) == [t.id for t in wanted]
+    assert await generating_tasks(db_session, DAY_START, NOW) == [t.id for t in wanted]

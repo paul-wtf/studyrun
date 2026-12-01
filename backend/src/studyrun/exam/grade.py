@@ -22,7 +22,7 @@ from studyrun.exam.schemas import (
     ErrorTextGrading,
     WrittenGrading,
 )
-from studyrun.exam.waiting import BUSY_TOO_LONG, busy_since
+from studyrun.exam.waiting import BUSY_RETRY, BUSY_TOO_LONG, busy_since
 from studyrun.models.db import (
     ExamAnswer,
     ExamAnswerImage,
@@ -43,6 +43,8 @@ NO_ANSWER = "Keine Antwort abgegeben."
 
 ERROR_TEXT_EFFORT = "low"
 ERROR_TEXT_MAX_TOKENS = 8_000
+# Photographed answers come back with a full transcript of every page.
+WRITTEN_MAX_TOKENS = 32_000
 
 _OPEN = (ExamAnswerStatus.submitted, ExamAnswerStatus.grading)
 
@@ -132,7 +134,7 @@ async def recover_grading(session: AsyncSession) -> None:
     )
 
 
-async def gradable_answers(session: AsyncSession, day_start: datetime) -> list[int]:
+async def gradable_answers(session: AsyncSession, day_start: datetime, now: datetime) -> list[int]:
     ids = await session.scalars(
         select(ExamAnswer.id)
         .outerjoin(PracticeExam, PracticeExam.id == ExamAnswer.practice_exam_id)
@@ -144,6 +146,7 @@ async def gradable_answers(session: AsyncSession, day_start: datetime) -> list[i
                 ExamAnswer.waiting_since < day_start,
                 ExamAnswer.waiting_reason == WAITING_FOR_API,
             ),
+            or_(ExamAnswer.retry_at.is_(None), ExamAnswer.retry_at <= now),
         )
         .order_by(ExamAnswer.id)
     )
@@ -209,6 +212,7 @@ async def _grade(
         ),
         schema=WrittenGrading,
         now=now,
+        max_tokens=WRITTEN_MAX_TOKENS,
     )
     if len(written.criteria) != len(payload["criteria"]):
         raise _Mismatch
@@ -224,6 +228,7 @@ def _finish(answer: ExamAnswer, status: ExamAnswerStatus, error: str | None) -> 
     answer.error = error
     answer.waiting_reason = None
     answer.waiting_since = None
+    answer.retry_at = None
 
 
 async def grade_answer(
@@ -250,6 +255,7 @@ async def grade_answer(
         answer.status = ExamAnswerStatus.submitted
         answer.waiting_reason = WAITING_FOR_BUDGET
         answer.waiting_since = now
+        answer.retry_at = None
         await session.flush()
         return
     except LLMBusy:
@@ -258,6 +264,7 @@ async def grade_answer(
             answer.status = ExamAnswerStatus.submitted
             answer.waiting_reason = WAITING_FOR_API
             answer.waiting_since = since
+            answer.retry_at = now + BUSY_RETRY
             await session.flush()
             return
         _finish(answer, ExamAnswerStatus.failed, BUSY_TOO_LONG)

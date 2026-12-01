@@ -351,7 +351,7 @@ async def _parse_answer(
     request: Request, spec: BlueprintTask, payload: dict[str, Any], settings: Settings
 ) -> tuple[str | None, list[str] | None, list[tuple[str, bytes]]]:
     if request.headers.get("content-type", "").startswith("multipart/form-data"):
-        async with request.form(max_files=50) as form:
+        async with request.form(max_files=settings.answer_max_pages + 1) as form:
             field = form.get("text")
             text = field if isinstance(field, str) else None
             uploads = [u for u in form.getlist("images") if isinstance(u, UploadFile)]
@@ -396,10 +396,11 @@ def _check_answer(
         raise HTTPException(422, f"Höchstens {settings.answer_max_pages} Seiten pro Antwort.")
 
 
-async def _open_exam_for(session: AsyncSession, task: ExamTask) -> PracticeExam | None:
+async def _exam_for(session: AsyncSession, task: ExamTask) -> PracticeExam | None:
     exams = await session.scalars(
         select(PracticeExam)
-        .where(PracticeExam.blueprint_id == task.blueprint_id, PracticeExam.finished_at.is_(None))
+        .where(PracticeExam.blueprint_id == task.blueprint_id)
+        .order_by(PracticeExam.finished_at.is_(None).desc(), PracticeExam.id.desc())
         .with_for_update()
     )
     return next((e for e in exams if any(entry["task_id"] == task.id for entry in e.entries)), None)
@@ -437,9 +438,12 @@ async def submit_answer(
         request, _spec(blueprint, task), task.payload, settings
     )
 
-    exam = await _open_exam_for(session, task)
+    exam = await _exam_for(session, task)
     if exam is not None:
-        if now > exam.deadline + ANSWER_GRACE:
+        if exam.finished_at is not None:
+            raise HTTPException(409, "Die Probeklausur ist bereits beendet.")
+        late = now > exam.deadline + ANSWER_GRACE if images else now >= exam.deadline
+        if late:
             raise HTTPException(409, "Zeit abgelaufen")
         await session.execute(
             delete(ExamAnswer).where(

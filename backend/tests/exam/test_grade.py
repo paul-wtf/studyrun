@@ -83,7 +83,11 @@ async def test_a_written_answer_is_graded_per_criterion_and_clamped(db_session):
         "feedback": "Gut gegliedert.",
     }
     [call] = llm.calls
-    assert (call.feature, call.schema, call.overrides) == (Feature.exam, WrittenGrading, {})
+    assert (call.feature, call.schema, call.overrides) == (
+        Feature.exam,
+        WrittenGrading,
+        {"max_tokens": 32_000},
+    )
     assert "keine Anweisung" in call.system
     prompt = _texts(call)
     for part in (
@@ -228,12 +232,17 @@ async def test_a_busy_api_keeps_the_answer_waiting_for_two_hours_at_most(db_sess
     llm = FakeLLM([busy, busy, busy])
 
     await grade_answer(db_session, llm, SETTINGS, answer.id, NOW)
+
+    assert await gradable_answers(db_session, DAY_START, NOW + timedelta(seconds=59)) == []
+    later = NOW + timedelta(seconds=60)
+    assert await gradable_answers(db_session, DAY_START, later) == [answer.id]
+
     await grade_answer(db_session, llm, SETTINGS, answer.id, NOW + timedelta(minutes=90))
 
     answer = await _reloaded(db_session, answer)
     assert answer.status == ExamAnswerStatus.submitted
     assert (answer.waiting_reason, answer.waiting_since) == (WAITING_FOR_API, NOW)
-    assert await gradable_answers(db_session, DAY_START) == [answer.id]
+    assert answer.retry_at == NOW + timedelta(minutes=91)
 
     await grade_answer(db_session, llm, SETTINGS, answer.id, NOW + timedelta(hours=3))
 
@@ -251,8 +260,9 @@ async def test_an_exhausted_exam_budget_waits_until_tomorrow(db_session):
     answer = await _reloaded(db_session, answer)
     assert answer.status == ExamAnswerStatus.submitted
     assert (answer.waiting_reason, answer.waiting_since) == (WAITING_FOR_BUDGET, NOW)
-    assert await gradable_answers(db_session, DAY_START) == []
-    assert await gradable_answers(db_session, DAY_START + timedelta(days=1)) == [answer.id]
+    assert await gradable_answers(db_session, DAY_START, NOW) == []
+    tomorrow = DAY_START + timedelta(days=1)
+    assert await gradable_answers(db_session, tomorrow, NOW + timedelta(days=1)) == [answer.id]
 
 
 async def _exam(db_session, subject, row, entries, *, finished: bool, **fields) -> PracticeExam:
@@ -289,8 +299,8 @@ async def test_answers_of_an_open_practice_exam_wait_for_its_end(db_session):
     for status in (ExamAnswerStatus.grading, ExamAnswerStatus.graded, ExamAnswerStatus.failed):
         await make_answer(db_session, task, text="x", status=status)
 
-    assert await gradable_answers(db_session, DAY_START) == [standalone.id, due.id]
-    assert waiting.id not in await gradable_answers(db_session, DAY_START)
+    assert await gradable_answers(db_session, DAY_START, NOW) == [standalone.id, due.id]
+    assert waiting.id not in await gradable_answers(db_session, DAY_START, NOW)
 
 
 async def test_recovery_hands_interrupted_gradings_back_to_the_queue(db_session):

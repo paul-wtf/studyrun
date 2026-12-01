@@ -18,7 +18,7 @@ from studyrun.exam.schemas import (
     BlueprintTask,
     check_blueprint,
 )
-from studyrun.exam.waiting import BUSY_TOO_LONG, busy_since
+from studyrun.exam.waiting import BUSY_RETRY, BUSY_TOO_LONG, busy_since
 from studyrun.models.db import (
     BlueprintStatus,
     ExamBlueprint,
@@ -40,7 +40,9 @@ _CURRENT_PENDING = (
 )
 
 
-async def pending_blueprints(session: AsyncSession, day_start: datetime) -> list[int]:
+async def pending_blueprints(
+    session: AsyncSession, day_start: datetime, now: datetime
+) -> list[int]:
     ids = await session.scalars(
         select(ExamBlueprint.id)
         .where(
@@ -50,6 +52,7 @@ async def pending_blueprints(session: AsyncSession, day_start: datetime) -> list
                 ExamBlueprint.waiting_since < day_start,
                 ExamBlueprint.waiting_reason == WAITING_FOR_API,
             ),
+            or_(ExamBlueprint.retry_at.is_(None), ExamBlueprint.retry_at <= now),
         )
         .order_by(ExamBlueprint.id)
     )
@@ -89,16 +92,22 @@ async def _fail(session: AsyncSession, blueprint_id: int, message: str) -> None:
         row.error = message
         row.waiting_reason = None
         row.waiting_since = None
+        row.retry_at = None
         await session.flush()
 
 
 async def _wait(
-    session: AsyncSession, blueprint_id: int, reason: str, since: datetime | None
+    session: AsyncSession,
+    blueprint_id: int,
+    reason: str,
+    since: datetime | None,
+    retry_at: datetime | None = None,
 ) -> None:
     row = await _current_pending(session, blueprint_id)
     if row is not None:
         row.waiting_reason = reason
         row.waiting_since = since
+        row.retry_at = retry_at
         await session.flush()
 
 
@@ -110,7 +119,7 @@ async def _busy(session: AsyncSession, blueprint_id: int, now: datetime) -> None
     if since is None:
         await _fail(session, blueprint_id, BUSY_TOO_LONG)
     else:
-        await _wait(session, blueprint_id, WAITING_FOR_API, since)
+        await _wait(session, blueprint_id, WAITING_FOR_API, since, now + BUSY_RETRY)
 
 
 async def store_blueprint(
@@ -120,6 +129,7 @@ async def store_blueprint(
     row.error = None
     row.waiting_reason = None
     row.waiting_since = None
+    row.retry_at = None
     row.duration_minutes = blueprint.duration_minutes
     row.total_points = Decimal(str(round(blueprint.total_points, 1)))
     row.estimated_criteria = estimated

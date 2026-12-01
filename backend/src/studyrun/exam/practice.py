@@ -126,7 +126,7 @@ async def task_to_practise(
         if task.id not in in_open_exams
     ]
     if samples:
-        return rng.choice(samples)
+        return samples[0]
 
     stock = await _stock(session, blueprint.id, task_key)
     if not stock:
@@ -235,14 +235,16 @@ async def finish_practice_exam(session: AsyncSession, exam: PracticeExam, now: d
 def eligible_subjects(plan: Plan, today: date) -> dict[int, date | None]:
     eligible: dict[int, date | None] = {}
     for entry in plan.entries:
-        if entry.state not in ("planned", "registered"):
-            continue
         studying = (
             entry.study_from is not None
             and entry.study_from <= today
             and (entry.study_until is None or today <= entry.study_until)
         )
-        near = entry.sitting is not None and today <= entry.sitting <= today + NEAR_SITTING
+        near = (
+            entry.state in ("open", "planned", "registered")
+            and entry.sitting is not None
+            and today <= entry.sitting <= today + NEAR_SITTING
+        )
         if studying or near:
             eligible[entry.subject_id] = entry.sitting
     return eligible

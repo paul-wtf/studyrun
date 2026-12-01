@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 BUSY_LIMIT = timedelta(hours=2)
+BUSY_RETRY = timedelta(minutes=1)
 BUSY_TOO_LONG = "Claude war über zwei Stunden lang ausgelastet. Versuch es später noch einmal."
 
 
