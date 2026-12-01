@@ -8,6 +8,7 @@ export function practiceExam(extra: Partial<PracticeExam> = {}): PracticeExam {
     deadline: '2026-12-01T11:00:00Z',
     answers_until: '2026-12-01T11:15:00Z',
     finished_at: null,
+    now: '2026-12-01T09:00:00Z',
     expired: false,
     grading: false,
     pass_mark: 50,
@@ -50,6 +51,7 @@ export function blueprint(extra: Partial<Blueprint> = {}): Blueprint {
         alternatives: [{ key: 'b1', title: 'Bericht' }, { key: 'b2', title: 'Stellungnahme' }]
       }
     ],
+    stopped_variants: [],
     ...extra
   };
 }
@@ -70,6 +72,7 @@ export function writtenTask(extra: Partial<PracticeTask> = {}): PracticeTask {
     lines: null,
     criteria: [{ criterion: 'Sachlichkeit', points: 10 }, { criterion: 'Aufbau', points: 20 }],
     alternative: { key: 'b1', title: 'Bericht' },
+    limits: { max_pages: 10, image_max_bytes: 3145728, total_max_bytes: 20971520, text_max_chars: 50000 },
     ...extra
   };
 }

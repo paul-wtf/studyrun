@@ -622,6 +622,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/subjects/{subject_id}/blueprint/variants/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Variants */
+        post: operations["retry_variants_api_subjects__subject_id__blueprint_variants_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/subjects/{subject_id}/blueprint/retry": {
         parameters: {
             query?: never;
@@ -685,6 +702,23 @@ export interface paths {
         put?: never;
         /** Submit Answer */
         post: operations["submit_answer_api_exam_tasks__task_id__answers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/practice-exams/{exam_id}/tasks/{task_id}/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Exam Answer */
+        post: operations["submit_exam_answer_api_practice_exams__exam_id__tasks__task_id__answers_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -835,6 +869,17 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** AnswerLimitsOut */
+        AnswerLimitsOut: {
+            /** Max Pages */
+            max_pages: number;
+            /** Image Max Bytes */
+            image_max_bytes: number;
+            /** Total Max Bytes */
+            total_max_bytes: number;
+            /** Text Max Chars */
+            text_max_chars: number;
+        };
         /** AnswerOut */
         AnswerOut: {
             /** Id */
@@ -928,6 +973,8 @@ export interface components {
             estimated_criteria: boolean;
             /** Tasks */
             tasks: components["schemas"]["BlueprintTaskOut"][];
+            /** Stopped Variants */
+            stopped_variants: components["schemas"]["StoppedVariantOut"][];
         };
         /**
          * BlueprintStatus
@@ -1628,6 +1675,11 @@ export interface components {
             answers_until: string;
             /** Finished At */
             finished_at: string | null;
+            /**
+             * Now
+             * Format: date-time
+             */
+            now: string;
             /** Expired */
             expired: boolean;
             /** Grading */
@@ -1721,6 +1773,7 @@ export interface components {
             /** Criteria */
             criteria: components["schemas"]["CriterionOut"][];
             alternative: components["schemas"]["AlternativeOut"];
+            limits: components["schemas"]["AnswerLimitsOut"];
         };
         /** PreferencesIn */
         PreferencesIn: {
@@ -1841,6 +1894,15 @@ export interface components {
         StartRunIn: {
             /** Subject Id */
             subject_id?: number | null;
+        };
+        /** StoppedVariantOut */
+        StoppedVariantOut: {
+            /** Task Key */
+            task_key: string;
+            /** Alternative */
+            alternative: string;
+            /** Error */
+            error: string | null;
         };
         /** SubjectImport */
         SubjectImport: {
@@ -3257,6 +3319,37 @@ export interface operations {
             };
         };
     };
+    retry_variants_api_subjects__subject_id__blueprint_variants_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subject_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlueprintOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     retry_blueprint_api_subjects__subject_id__blueprint_retry_post: {
         parameters: {
             query?: never;
@@ -3387,6 +3480,51 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Text */
+                    text?: string | null;
+                    /** Lines */
+                    lines?: string[] | null;
+                };
+                "multipart/form-data": {
+                    text?: string;
+                    images?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerCreatedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_exam_answer_api_practice_exams__exam_id__tasks__task_id__answers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exam_id: number;
                 task_id: number;
             };
             cookie?: never;
