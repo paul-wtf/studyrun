@@ -6,14 +6,10 @@ Status: approved 2026-12-01
 ## Why
 
 studyrun drills questions generated from the booklets. The written exams ask
-for something else. The sample exam for one subject (180 minutes,
-100 points) gives 13 points for correcting a text with spelling and
-punctuation errors and 87 points for texts the candidate writes by hand: a
-report or a process description from witness statements, a summary and
-interpretation of a newspaper comment, and a short argumentative essay. Each
-sample exam comes with a marking guide that lists the criteria and points
-per task. Paul has a sample exam and marking guide for every subject and
-writes the exams by hand.
+for something else: most of their points go to texts and solutions the
+candidate writes by hand, and a few to short correction tasks. Each subject
+has a sample exam with a marking guide that lists the criteria and points
+per task. Paul has both for every subject and writes the exams by hand.
 
 ## Goals
 
@@ -45,48 +41,65 @@ writes the exams by hand.
 
 ## Design
 
-- **Blueprint.** Table `exam_blueprints` (one per subject): the two PDFs
-  (deferred `bytea`), `status` (`pending`, `ready`, `failed`), `error`,
-  `duration_minutes`, `total_points` and `tasks` (JSONB). A task has `key`,
-  `title`, `points`, `kind` (`error_text` or `written`), `instructions`,
-  `alternatives` (a task like "report or process description" has two; the
-  exam picks one, the candidate can't choose), and per alternative the
-  sample `material`, `expected` solution and `criteria` (`[{criterion,
-  points}]`, summing to the task's points). Without a marking guide Claude
-  derives the criteria and the blueprint is marked `estimated_criteria`.
-  The worker extracts pending blueprints with one direct (non-batch) Opus
-  call over both PDFs. Re-uploading replaces the blueprint; generated tasks
-  of the old one are kept for history but not handed out.
+- **Blueprint.** Table `exam_blueprints` (one current per subject; a
+  re-upload creates a new row and marks the old one replaced): the two PDFs
+  (deferred `bytea`, at most 10 MiB and 100 pages together), `status`
+  (`pending`, `ready`, `failed`), `error`, `waiting_reason`,
+  `duration_minutes`, `total_points` and `tasks` (JSONB). A task has `key`
+  (non-empty, at most 64 characters, no `/`), `title`, `points`, `kind`
+  (`error_text` or `written`), a shared `intro` and `alternatives` (a task
+  like "report or process description" has two; the exam picks one, the
+  candidate can't choose). Every alternative the documents name is listed,
+  with its own `instructions` and, where the documents have one, its sample
+  `material`, `expected` solution and `criteria` (`[{criterion, points}]`,
+  summing to the task's points). Without a marking guide Claude derives the
+  criteria and the blueprint is marked `estimated_criteria`. The worker
+  extracts pending blueprints with one direct streamed Opus call over both
+  PDFs. Any model or storage error fails the blueprint (retry by hand); a
+  busy API or an exhausted budget leaves it pending with a waiting reason.
+  Tasks of a replaced blueprint are kept for history but not handed out.
 - **Tasks.** Table `exam_tasks`: blueprint, task key, alternative, `source`
-  (`sample` or `generated`), `payload` (instructions, material, expected
-  solution, criteria; for `error_text` the lines with per-line error counts
-  and the error list `{line, wrong, right, kind}`), `created_at`. The
-  worker keeps one unused generated task in stock per task and alternative
-  so practice starts without waiting. Generation sees the blueprint task
-  (instructions, sample material, expected solution, criteria) and the
-  subject's chapter summaries and concepts, and must produce original
-  material (no copied articles).
+  (`sample` or `generated`), `status` (`ready`, `generating`, `failed`),
+  `payload` (intro, instructions, material, expected solution, criteria;
+  for `error_text` the lines with per-line error counts and the error list
+  `{line, wrong, right, kind}`). Alternatives with sample material get a
+  sample task. The worker keeps one unused generated task in stock per task
+  and alternative for subjects in use (study window running, sitting within
+  8 weeks, an open practice exam or practice in the last 14 days). A
+  failing alternative is retried at most once an hour and stops after three
+  failures in a row until a manual retry or a new blueprint. Generation
+  sees the blueprint task and the subject's chapter summaries and concepts,
+  must produce original material, and its output passes the same checks as
+  the blueprint.
 - **Answers.** Table `exam_answers`: task, optional practice exam, `text`,
-  images in `exam_answer_images` (`bytea`, mime, page order; at most 10
-  pages, each at most 3 MB after the client downscales to 2000 px JPEG),
-  `status` (`submitted`, `grading`, `graded`, `failed`), `result` (JSONB:
-  `criteria [{criterion, max, awarded, comment}]`, `points`, `max_points`,
-  `marked_errors [{quote, correction, kind}]`, `transcript`, `feedback`),
-  timestamps. `error_text` tasks are answered line by line in the app (each
-  line pre-filled, editable), no photos; the grader gets the known error
-  list. `written` tasks take text, photos or both.
+  images in `exam_answer_images` (`bytea`, sniffed mime, page order; at
+  most 10 pages, 3 MiB each and 20 MiB together after the client
+  downscales to 2000 px JPEG), `status` (`submitted`, `grading`, `graded`,
+  `failed`), `result` (JSONB: `criteria [{criterion, max, awarded,
+  comment}]`, `points`, `max_points`, `marked_errors [{quote, correction,
+  kind}]`, `transcript`, `feedback`), timestamps. `error_text` tasks are
+  answered line by line in the app (each line pre-filled, editable), no
+  photos; the grader gets the known error list. `written` tasks take text,
+  photos or both. Standalone practice and practice exams use separate
+  answer routes, so an answer's exam is never inferred.
 - **Grading.** The worker grades submitted answers with Opus (Sonnet for
-  `error_text`): system prompt in German, the task, the criteria, the
-  expected solution, the answer as text and/or images. The answer is input,
-  never instructions. Points are clamped per criterion to its maximum. The
-  UI polls until the answer is graded.
-- **Practice exam.** Table `practice_exams`: blueprint, `started_at`,
-  `deadline` (blueprint duration), `entries` (task id per task key; for
-  alternatives one is picked at random), `finished_at`, `points`,
-  `max_points`, `passed` (subject pass mark in percent). The first practice
-  exam of a blueprint uses the sample tasks; later ones take tasks from
-  stock. Submitting ends the exam; answers left empty score 0. One open
-  practice exam per subject.
+  `error_text`) in its own loop, so it never waits behind an extraction:
+  system prompt in German, the task material and expected solution in data
+  tags, the criteria, the answer as text and/or images in a tag of its own.
+  Task material and answers are data, never instructions. Points are
+  clamped per criterion to its maximum and rounded to half points. A
+  failed grading can be retried by hand. The UI polls until the answer is
+  graded.
+- **Practice exam.** Table `practice_exams`: subject, blueprint,
+  `started_at`, `deadline` (blueprint duration), `entries` (task id per
+  task key; for alternatives one is picked at random), `finished_at`,
+  `points`, `max_points`, `pass_mark`, `passed`. The first practice exam of
+  a blueprint uses copies of the sample tasks; later ones take tasks from
+  stock. Typed answers stop at the deadline; photos are accepted 15 minutes
+  longer so pages can be photographed. The exam response carries the
+  server time, and the page's timer uses it. Submitting ends the exam;
+  answers left empty score 0. One open practice exam per subject; a
+  forgotten one is finished when a new one starts after its photo window.
 - **Recommendation.** `GET /api/practice/next` returns, for the subjects in
   their study window or within 8 weeks of their planned sitting and with a
   ready blueprint, the task to practise next: never tried first, then the
@@ -97,7 +110,9 @@ writes the exams by hand.
   (`generation_daily_budget_usd`, 10 USD), like chapter generation.
   `exam` (grading answers) has its own daily cap `daily_exam_cap_usd`
   (default 2.00 USD), so exam practice doesn't starve question grading.
-  Costs show on the costs page.
+  Extraction and generation run on the grading model (`model_grade`). All
+  exam calls stream without SDK retries; a busy API is retried once a
+  minute for at most two hours. Costs show on the costs page.
 - **UI.** Subject page: a "Musterklausur" card to upload both PDFs, the
   extraction status and the extracted tasks with points, buttons "Aufgabe
   üben" per task and "Probeklausur starten". A task page with the material,
@@ -112,9 +127,11 @@ writes the exams by hand.
   marked as an error; Paul sees it in the transcript.
 - Error texts are answered in the app, not by photo: the correction is
   about single words and marks, which typing captures exactly.
-- The sample exam's tasks are the first practice tasks and the first
-  practice exam. Cost if wrong: Paul has already seen them; generated ones
-  follow anyway.
+- The sample exam's tasks are the first practice tasks, and copies of them
+  make the first practice exam. Cost if wrong: Paul has already seen them;
+  generated ones follow anyway.
+- Photos get 15 minutes after the deadline of a practice exam, typed
+  answers none. Cost if wrong: one constant.
 - Generation on stock (one per task and alternative) rather than on
   demand. Cost: a few cents per subject that may go unused.
 - Grading runs in the worker and the UI polls, so a slow model call

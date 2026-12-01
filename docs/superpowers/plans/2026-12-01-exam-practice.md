@@ -4,7 +4,7 @@
 
 **Goal:** Per subject, an uploaded sample exam (and marking guide) becomes a blueprint; the app hands out exam tasks in that format (sample first, then generated variants), takes typed or photographed answers, grades them against the criteria, and runs full timed practice exams.
 
-**Architecture:** Migration 0007 adds `exam_blueprints`, `exam_tasks`, `exam_answers`, `exam_answer_images`, `practice_exams` and `Feature.exam`. A new package `backend/src/studyrun/exam/` holds `prompts.py`, `schemas.py` (pydantic output schemas), `extract.py`, `generate.py`, `grade.py`, `practice.py` (exam assembly, recommendation) and a worker step called from the existing worker loop. Routes in `routes/exam.py`. Frontend: subject-page card, `/practice/[taskId]`, `/exam/[id]`, home card.
+**Architecture:** Migration 0007 adds `exam_blueprints`, `exam_tasks`, `exam_answers`, `exam_answer_images`, `practice_exams` and `Feature.exam`. A new package `backend/src/studyrun/exam/` holds `prompts.py`, `schemas.py` (pydantic output schemas), `extract.py`, `generate.py`, `grade.py`, `practice.py` (exam assembly, recommendation) and `worker.py` with separate build and grade loops next to the content worker. Routes in `routes/exam.py`. Frontend: subject-page card, `/practice/[taskId]`, `/exam/[id]`, home card.
 
 **Spec:** `docs/superpowers/specs/2026-12-01-exam-practice-design.md`
 
