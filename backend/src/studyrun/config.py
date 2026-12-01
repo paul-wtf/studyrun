@@ -69,3 +69,5 @@ class Settings(BaseSettings):
     # and 100 PDF pages.
     exam_upload_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1)
     exam_max_pages: int = Field(default=100, ge=1)
+    answer_image_max_bytes: int = Field(default=3 * 1024 * 1024, ge=1)
+    answer_max_pages: int = Field(default=10, ge=1)

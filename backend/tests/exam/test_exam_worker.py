@@ -2,7 +2,14 @@ import asyncio
 from datetime import datetime
 
 import pytest
-from blueprints import blueprint, make_blueprint
+from blueprints import (
+    blueprint,
+    make_answer,
+    make_blueprint,
+    make_ready_blueprint,
+    sample,
+    variant,
+)
 from fakes import FakeLLM
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -12,8 +19,17 @@ from studyrun.ai.llm import LLMUnavailable
 from studyrun.config import Settings
 from studyrun.exam import worker
 from studyrun.exam.extract import WAITING_FOR_BUDGET
-from studyrun.exam.worker import build_tick, run_exam_workers
-from studyrun.models.db import BlueprintStatus, ExamBlueprint
+from studyrun.exam.schemas import Blueprint, CriterionGrade, WrittenGrading, stored_task
+from studyrun.exam.worker import build_tick, grade_tick, run_exam_workers
+from studyrun.models.db import (
+    BlueprintStatus,
+    ExamAnswer,
+    ExamAnswerStatus,
+    ExamBlueprint,
+    ExamTask,
+    ExamTaskSource,
+    ExamTaskStatus,
+)
 
 NOW = datetime.fromisoformat("2026-12-01T12:00:00+01:00")
 
@@ -57,7 +73,7 @@ async def test_build_tick_extracts_each_pending_blueprint(db_session, factory, m
         BlueprintStatus.failed,
     ]
     assert await _status(db_session, waiting) == BlueprintStatus.pending
-    assert len(llm.calls) == 2
+    assert sum(call.schema is Blueprint for call in llm.calls) == 2
     assert sum("blueprint" in r.getMessage() for r in caplog.records if r.exc_info) == 1
 
 
@@ -120,3 +136,100 @@ async def test_a_failing_tick_does_not_end_the_loop(monkeypatch, factory, caplog
     )
     assert calls == 2
     assert "exam build tick failed" in caplog.text
+
+
+async def test_build_tick_fills_the_stock_of_ready_blueprints(db_session, factory):
+    subject = await make_subject(db_session, "Deutsch")
+    row = await make_ready_blueprint(db_session, subject)
+    specs = {t["key"]: stored_task(t) for t in row.tasks}
+    llm = FakeLLM([variant(specs["a"], "a1"), variant(specs["b"], "b1"), variant(specs["b"], "b2")])
+
+    await build_tick(factory, llm, Settings(), NOW)
+
+    tasks = await db_session.scalars(
+        select(ExamTask)
+        .where(ExamTask.source == ExamTaskSource.generated)
+        .order_by(ExamTask.id)
+        .execution_options(populate_existing=True)
+    )
+    assert [(t.task_key, t.alternative, t.status) for t in tasks] == [
+        ("a", "a1", ExamTaskStatus.ready),
+        ("b", "b1", ExamTaskStatus.ready),
+        ("b", "b2", ExamTaskStatus.ready),
+    ]
+    assert llm.responses == []
+
+
+class _WatchingLLM(FakeLLM):
+    def __init__(self, responses, session, answer_id: int) -> None:
+        super().__init__(responses)
+        self.session = session
+        self.answer_id = answer_id
+        self.seen: list[ExamAnswerStatus] = []
+
+    async def structured(self, **kwargs):
+        self.seen.append(
+            await self.session.scalar(
+                select(ExamAnswer.status)
+                .where(ExamAnswer.id == self.answer_id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        return await super().structured(**kwargs)
+
+
+async def _answer_status(session, answer: ExamAnswer) -> ExamAnswerStatus:
+    return await session.scalar(
+        select(ExamAnswer.status)
+        .where(ExamAnswer.id == answer.id)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def test_grade_tick_marks_answers_as_grading_and_grades_them(
+    db_session, factory, monkeypatch, caplog
+):
+    subject = await make_subject(db_session, "Deutsch")
+    row = await make_ready_blueprint(db_session, subject)
+    task = await sample(db_session, row, "b")
+    broken = await make_answer(db_session, task, text="kaputt")
+    answer = await make_answer(db_session, task, text="Mein Bericht.")
+    real = worker.grade_answer
+
+    async def flaky(session, llm, settings, answer_id, now):
+        if answer_id == broken.id:
+            raise RuntimeError("Datenbank weg")
+        await real(session, llm, settings, answer_id, now)
+
+    monkeypatch.setattr(worker, "grade_answer", flaky)
+    grading = WrittenGrading(
+        criteria=[CriterionGrade(awarded=p, comment="") for p in (10, 4.5, 1.5)],
+        marked_errors=[],
+        transcript="",
+        feedback="Gut.",
+    )
+    llm = _WatchingLLM([grading], db_session, answer.id)
+
+    await grade_tick(factory, llm, Settings(), NOW)
+
+    assert llm.seen == [ExamAnswerStatus.grading]
+    assert await _answer_status(db_session, answer) == ExamAnswerStatus.graded
+    assert await _answer_status(db_session, broken) == ExamAnswerStatus.failed
+    assert "could not grade exam answer" in caplog.text
+
+
+async def test_the_workers_pick_up_gradings_cut_off_by_a_restart(db_session, factory):
+    subject = await make_subject(db_session, "Deutsch")
+    row = await make_ready_blueprint(db_session, subject)
+    answer = await make_answer(
+        db_session, await sample(db_session, row, "b"), text="x", status=ExamAnswerStatus.grading
+    )
+    stop = asyncio.Event()
+    stop.set()
+
+    await asyncio.wait_for(
+        run_exam_workers(factory, FakeLLM([]), stop, settings=Settings(), clock=lambda: NOW),
+        timeout=2,
+    )
+
+    assert await _answer_status(db_session, answer) == ExamAnswerStatus.submitted

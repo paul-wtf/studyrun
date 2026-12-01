@@ -12,6 +12,7 @@ from studyrun.ai.ledger import record_call
 from studyrun.ai.llm import LLMBusy, LLMUnavailable
 from studyrun.ai.pricing import Usage
 from studyrun.exam.extract import (
+    BUSY_TOO_LONG,
     UNEXPECTED_ERROR,
     WAITING_FOR_API,
     WAITING_FOR_BUDGET,
@@ -265,8 +266,39 @@ async def test_a_busy_api_leaves_the_blueprint_pending_for_the_next_tick(db_sess
 
     row = await _reloaded(db_session, row)
     assert (row.status, row.error) == (BlueprintStatus.pending, None)
-    assert (row.waiting_reason, row.waiting_since) == (WAITING_FOR_API, None)
+    assert (row.waiting_reason, row.waiting_since) == (WAITING_FOR_API, NOW)
     assert await pending_blueprints(db_session, DAY_START) == [row.id]
+
+
+async def test_a_blueprint_busy_for_a_while_keeps_waiting_since_the_first_refusal(db_session):
+    subject = await make_subject(db_session, "Deutsch")
+    since = NOW - timedelta(hours=1)
+    row = await make_blueprint(
+        db_session, subject, waiting_reason=WAITING_FOR_API, waiting_since=since
+    )
+    llm = FakeLLM([LLMBusy("Die Claude-API hat mit Fehler 529 geantwortet.")])
+
+    await extract_blueprint(db_session, llm, row.id, NOW)
+
+    row = await _reloaded(db_session, row)
+    assert (row.status, row.waiting_since) == (BlueprintStatus.pending, since)
+
+
+async def test_a_blueprint_busy_for_more_than_two_hours_fails(db_session):
+    subject = await make_subject(db_session, "Deutsch")
+    row = await make_blueprint(
+        db_session,
+        subject,
+        waiting_reason=WAITING_FOR_API,
+        waiting_since=NOW - timedelta(hours=2, minutes=1),
+    )
+    llm = FakeLLM([LLMBusy("Die Claude-API hat mit Fehler 429 geantwortet.")])
+
+    await extract_blueprint(db_session, llm, row.id, NOW)
+
+    row = await _reloaded(db_session, row)
+    assert (row.status, row.error) == (BlueprintStatus.failed, BUSY_TOO_LONG)
+    assert (row.waiting_reason, row.waiting_since) == (None, None)
 
 
 async def test_an_exhausted_budget_waits_until_tomorrow(db_session):
@@ -354,13 +386,17 @@ async def test_only_pending_blueprints_are_extracted(db_session, status):
 
 
 async def test_pending_blueprints_skips_replaced_finished_and_waiting_ones(db_session):
-    names = ("Deutsch", "Recht", "Englisch", "Kunst", "Musik")
-    first, second, third, fourth, fifth = [await make_subject(db_session, n) for n in names]
+    names = ("Deutsch", "Recht", "Englisch", "Kunst", "Musik", "Sport")
+    first, second, third, fourth, fifth, sixth = [await make_subject(db_session, n) for n in names]
     await make_blueprint(db_session, first, replaced_at=NOW)
     current = await make_blueprint(db_session, first)
     await make_blueprint(db_session, second, status=BlueprintStatus.ready)
     other = await make_blueprint(db_session, third)
     await make_blueprint(db_session, fourth, waiting_reason=WAITING_FOR_BUDGET, waiting_since=NOW)
+    await make_blueprint(db_session, sixth, replaced_at=NOW)
+    busy = await make_blueprint(
+        db_session, sixth, waiting_reason=WAITING_FOR_API, waiting_since=NOW
+    )
     yesterday = await make_blueprint(
         db_session,
         fifth,
@@ -368,7 +404,12 @@ async def test_pending_blueprints_skips_replaced_finished_and_waiting_ones(db_se
         waiting_since=DAY_START - timedelta(hours=1),
     )
 
-    assert await pending_blueprints(db_session, DAY_START) == [current.id, other.id, yesterday.id]
+    assert await pending_blueprints(db_session, DAY_START) == [
+        current.id,
+        other.id,
+        busy.id,
+        yesterday.id,
+    ]
 
 
 async def test_criteria_are_compared_with_half_points(db_session):

@@ -18,6 +18,7 @@ from studyrun.exam.schemas import (
     BlueprintTask,
     check_blueprint,
 )
+from studyrun.exam.waiting import BUSY_TOO_LONG, busy_since
 from studyrun.models.db import (
     BlueprintStatus,
     ExamBlueprint,
@@ -44,7 +45,11 @@ async def pending_blueprints(session: AsyncSession, day_start: datetime) -> list
         select(ExamBlueprint.id)
         .where(
             *_CURRENT_PENDING,
-            or_(ExamBlueprint.waiting_since.is_(None), ExamBlueprint.waiting_since < day_start),
+            or_(
+                ExamBlueprint.waiting_since.is_(None),
+                ExamBlueprint.waiting_since < day_start,
+                ExamBlueprint.waiting_reason == WAITING_FOR_API,
+            ),
         )
         .order_by(ExamBlueprint.id)
     )
@@ -61,7 +66,7 @@ def _task_json(task: BlueprintTask) -> dict[str, Any]:
     return task.model_dump(mode="json", exclude={"alternatives": {"__all__": {"lines", "errors"}}})
 
 
-def _sample_payload(task: BlueprintTask, alternative: Alternative) -> dict[str, Any]:
+def task_payload(task: BlueprintTask, alternative: Alternative) -> dict[str, Any]:
     fields = {"instructions", "material", "expected", "criteria"}
     if task.kind == "error_text":
         fields |= {"lines", "errors"}
@@ -97,7 +102,18 @@ async def _wait(
         await session.flush()
 
 
-async def _store(
+async def _busy(session: AsyncSession, blueprint_id: int, now: datetime) -> None:
+    row = await _current_pending(session, blueprint_id)
+    if row is None:
+        return
+    since = busy_since(row.waiting_reason, row.waiting_since, WAITING_FOR_API, now)
+    if since is None:
+        await _fail(session, blueprint_id, BUSY_TOO_LONG)
+    else:
+        await _wait(session, blueprint_id, WAITING_FOR_API, since)
+
+
+async def store_blueprint(
     session: AsyncSession, row: ExamBlueprint, blueprint: Blueprint, *, estimated: bool
 ) -> None:
     row.status = BlueprintStatus.ready
@@ -119,7 +135,7 @@ async def _store(
                     alternative=alternative.key,
                     source=ExamTaskSource.sample,
                     status=ExamTaskStatus.ready,
-                    payload=_sample_payload(task, alternative),
+                    payload=task_payload(task, alternative),
                 )
             )
     await session.flush()
@@ -164,7 +180,7 @@ async def extract_blueprint(
         await _wait(session, blueprint_id, WAITING_FOR_BUDGET, now)
         return
     except LLMBusy:
-        await _wait(session, blueprint_id, WAITING_FOR_API, None)
+        await _busy(session, blueprint_id, now)
         return
     except LLMUnavailable as error:
         await _fail(session, blueprint_id, error.reason)
@@ -182,7 +198,7 @@ async def extract_blueprint(
         async with session.begin_nested():
             row = await _current_pending(session, blueprint_id)
             if row is not None:
-                await _store(
+                await store_blueprint(
                     session,
                     row,
                     extracted,

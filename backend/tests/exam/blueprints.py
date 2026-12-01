@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from content.pdfs import build_pdf
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from studyrun.exam.extract import store_blueprint, task_payload
 from studyrun.exam.schemas import (
     Alternative,
     Blueprint,
@@ -12,8 +15,21 @@ from studyrun.exam.schemas import (
     Criterion,
     TextError,
     TextLine,
+    Variant,
+    check_variant,
+    stored_task,
 )
-from studyrun.models.db import BlueprintStatus, ExamBlueprint, Subject
+from studyrun.models.db import (
+    BlueprintStatus,
+    ExamAnswer,
+    ExamAnswerImage,
+    ExamAnswerStatus,
+    ExamBlueprint,
+    ExamTask,
+    ExamTaskSource,
+    ExamTaskStatus,
+    Subject,
+)
 
 
 def criteria(*points: float) -> list[Criterion]:
@@ -82,6 +98,115 @@ def blueprint(**overrides: Any) -> Blueprint:
         "tasks": [error_task(), written_task()],
     }
     return Blueprint(**{**fields, **overrides})
+
+
+def practice_blueprint() -> Blueprint:
+    """Like a real sample exam: only one alternative of task b comes with material."""
+    written = written_task()
+    bare = written.alternatives[1].model_copy(update={"material": "", "expected": ""})
+    tasks = [
+        error_task(),
+        written.model_copy(update={"alternatives": [written.alternatives[0], bare]}),
+    ]
+    return blueprint(tasks=tasks)
+
+
+async def make_ready_blueprint(
+    session: AsyncSession, subject: Subject, extracted: Blueprint | None = None, **fields: Any
+) -> ExamBlueprint:
+    row = await make_blueprint(session, subject, **fields)
+    await store_blueprint(session, row, extracted or practice_blueprint(), estimated=False)
+    return row
+
+
+def variant(task: BlueprintTask, alternative: str, **overrides: Any) -> Variant:
+    source = next(alt for alt in task.alternatives if alt.key == alternative)
+    fields = source.model_dump(include=set(Variant.model_fields))
+    fields["material"] = f"Neues erfundenes Material für {source.title}."
+    if not source.has_material:
+        fields["expected"] = f"Neue Lösung für {source.title}."
+    return Variant(**{**fields, **overrides})
+
+
+async def make_generated(
+    session: AsyncSession,
+    row: ExamBlueprint,
+    task_key: str,
+    alternative: str,
+    *,
+    status: ExamTaskStatus = ExamTaskStatus.ready,
+    handed_out_at: datetime | None = None,
+    created_at: datetime | None = None,
+    **fields: Any,
+) -> ExamTask:
+    spec = next(stored_task(t) for t in row.tasks if t["key"] == task_key)
+    payload = (
+        task_payload(spec, check_variant(spec, alternative, variant(spec, alternative)))
+        if status == ExamTaskStatus.ready
+        else {}
+    )
+    task = ExamTask(
+        blueprint_id=row.id,
+        task_key=task_key,
+        alternative=alternative,
+        source=ExamTaskSource.generated,
+        status=status,
+        payload=payload,
+        handed_out_at=handed_out_at,
+        **({"created_at": created_at} if created_at else {}),
+        **fields,
+    )
+    session.add(task)
+    await session.flush()
+    return task
+
+
+async def sample(session: AsyncSession, row: ExamBlueprint, task_key: str) -> ExamTask:
+    return (
+        await session.scalars(
+            select(ExamTask).where(
+                ExamTask.blueprint_id == row.id,
+                ExamTask.task_key == task_key,
+                ExamTask.source == ExamTaskSource.sample,
+            )
+        )
+    ).one()
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"erfundenes Bild"
+JPEG = b"\xff\xd8\xff\xe0" + b"erfundenes Foto"
+
+
+async def make_answer(
+    session: AsyncSession,
+    task: ExamTask,
+    *,
+    text: str | None = None,
+    lines: list[str] | None = None,
+    images: tuple[tuple[str, bytes], ...] = (),
+    status: ExamAnswerStatus = ExamAnswerStatus.submitted,
+    **fields: Any,
+) -> ExamAnswer:
+    answer = ExamAnswer(task_id=task.id, text=text, lines=lines, status=status, **fields)
+    session.add(answer)
+    await session.flush()
+    for position, (mime, data) in enumerate(images, start=1):
+        session.add(ExamAnswerImage(answer_id=answer.id, position=position, mime=mime, data=data))
+    await session.flush()
+    return answer
+
+
+def graded(points: float, max_points: float) -> dict[str, Any]:
+    return {
+        "criteria": [
+            {"criterion": "Kriterium 1", "max": max_points, "awarded": points, "comment": "ok"}
+        ],
+        "points": points,
+        "max_points": max_points,
+        "marked_errors": [],
+        "transcript": None,
+        "feedback": "Weiter so.",
+    }
 
 
 async def make_blueprint(

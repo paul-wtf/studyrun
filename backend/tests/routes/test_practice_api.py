@@ -1,0 +1,508 @@
+import json
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+from exam.blueprints import (
+    JPEG,
+    PNG,
+    graded,
+    make_answer,
+    make_blueprint,
+    make_generated,
+    make_ready_blueprint,
+    sample,
+)
+from sqlalchemy import select
+from study.helpers import make_subject
+
+from studyrun.deps import get_now
+from studyrun.exam.grade import settle_exam
+from studyrun.exam.practice import STOCK_PENDING
+from studyrun.models.db import (
+    ExamAnswer,
+    ExamAnswerImage,
+    ExamAnswerStatus,
+    ExamTaskStatus,
+    PracticeExam,
+)
+
+NOW = datetime(2026, 12, 1, 11, 0, tzinfo=UTC)
+WEBP = b"RIFF\x10\x00\x00\x00WEBPVP8 erfunden"
+
+
+class Clock:
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+@pytest.fixture
+def clock(api):
+    _, app = api
+    clock = Clock(NOW)
+    app.dependency_overrides[get_now] = clock
+    return clock
+
+
+@pytest.fixture
+async def ready(db_session):
+    subject = await make_subject(db_session, "Deutsch")
+    row = await make_ready_blueprint(db_session, subject)
+    return subject, row
+
+
+async def test_practising_hands_out_the_sample_without_its_solution(api, clock, ready):
+    client, _ = api
+    subject, _ = ready
+
+    resp = await client.post(f"/api/subjects/{subject.id}/practice/a")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body == {
+        "id": body["id"],
+        "subject_id": subject.id,
+        "task_key": "a",
+        "title": "Fehler korrigieren",
+        "kind": "error_text",
+        "source": "sample",
+        "points": 4,
+        "suggested_minutes": 18,
+        "intro": "Korrigieren Sie die Fehler im Text.",
+        "instructions": "Jede Zeile enthält höchstens zwei Fehler.",
+        "material": "Der Igel lauft über die Wiese\nEr sucht nach Käfern, und Würmern.",
+        "lines": [
+            {"text": "Der Igel lauft über die Wiese", "errors": 2},
+            {"text": "Er sucht nach Käfern, und Würmern.", "errors": 1},
+        ],
+        "criteria": [{"criterion": "Kriterium 1", "points": 4}],
+        "alternative": {"key": "a1", "title": "Fehlertext"},
+    }
+    assert "expected" not in json.dumps(body)
+    assert (await client.get(f"/api/exam-tasks/{body['id']}")).json() == body
+
+
+async def test_a_written_task_has_no_lines(api, clock, ready):
+    client, _ = api
+    subject, _ = ready
+
+    body = (await client.post(f"/api/subjects/{subject.id}/practice/b")).json()
+
+    assert (body["kind"], body["lines"]) == ("written", None)
+    assert body["alternative"] == {"key": "b1", "title": "Bericht"}
+
+
+async def test_practice_errors_are_german(api, clock, db_session, ready):
+    client, _ = api
+    subject, row = ready
+    pending = await make_subject(db_session, "Recht")
+    await make_blueprint(db_session, pending)
+    await make_answer(db_session, await sample(db_session, row, "a"), lines=["x", "y"])
+
+    missing = await client.post(f"/api/subjects/{subject.id}/practice/z")
+    not_ready = await client.post(f"/api/subjects/{pending.id}/practice/a")
+    empty = await client.post(f"/api/subjects/{subject.id}/practice/a")
+
+    assert (missing.status_code, missing.json()["detail"]) == (
+        404,
+        "Diese Aufgabe gibt es in der Musterklausur nicht.",
+    )
+    assert (not_ready.status_code, not_ready.json()["detail"]) == (
+        409,
+        "Die Musterklausur ist noch nicht ausgewertet.",
+    )
+    assert (empty.status_code, empty.json()["detail"]) == (409, STOCK_PENDING)
+
+
+async def test_a_typed_answer_is_queued_for_grading(api, clock, db_session, ready):
+    client, _ = api
+    _, row = ready
+    task = await sample(db_session, row, "b")
+
+    resp = await client.post(f"/api/exam-tasks/{task.id}/answers", json={"text": "Mein Bericht."})
+
+    assert resp.status_code == 202
+    assert resp.json() == {"id": resp.json()["id"], "status": "submitted"}
+    answer = await db_session.get(ExamAnswer, resp.json()["id"])
+    assert (answer.text, answer.lines, answer.practice_exam_id, answer.created_at) == (
+        "Mein Bericht.",
+        None,
+        None,
+        NOW,
+    )
+
+
+async def test_an_error_text_is_answered_line_by_line(api, clock, db_session, ready):
+    client, _ = api
+    _, row = ready
+    task = await sample(db_session, row, "a")
+    lines = ["Der Igel läuft über die Wiese.", "Er sucht nach Käfern und Würmern."]
+
+    resp = await client.post(f"/api/exam-tasks/{task.id}/answers", json={"lines": lines})
+
+    assert resp.status_code == 202
+    assert (await db_session.get(ExamAnswer, resp.json()["id"])).lines == lines
+
+
+@pytest.mark.parametrize(
+    ("key", "body", "detail"),
+    [
+        ("a", {"lines": ["nur eine"]}, "Der Fehlertext hat 2 Zeilen, die Antwort 1."),
+        ("a", {"text": "frei"}, "Einen Fehlertext beantwortest du Zeile für Zeile."),
+        ("b", {"lines": ["x"]}, "Zeilen gibt es nur bei Fehlertexten."),
+        ("b", {"text": "   "}, "Die Antwort ist leer."),
+        ("b", {}, "Die Antwort ist leer."),
+        ("b", {"text": "x" * 50_001}, "Die Antwort ist zu lang (höchstens 50.000 Zeichen)."),
+    ],
+)
+async def test_unfit_answers_are_rejected(api, clock, db_session, ready, key, body, detail):
+    client, _ = api
+    _, row = ready
+    task = await sample(db_session, row, key)
+
+    resp = await client.post(f"/api/exam-tasks/{task.id}/answers", json=body)
+
+    assert (resp.status_code, resp.json()["detail"]) == (422, detail)
+
+
+async def test_photos_are_stored_in_page_order_with_their_real_type(api, clock, db_session, ready):
+    client, _ = api
+    _, row = ready
+    task = await sample(db_session, row, "b")
+    files = [
+        ("images", ("seite1.jpg", PNG, "image/jpeg")),
+        ("images", ("seite2.jpg", JPEG, "image/jpeg")),
+        ("images", ("seite3.webp", WEBP, "image/webp")),
+    ]
+
+    resp = await client.post(
+        f"/api/exam-tasks/{task.id}/answers", data={"text": "Nachtrag"}, files=files
+    )
+
+    assert resp.status_code == 202
+    answer_id = resp.json()["id"]
+    images = (
+        await db_session.scalars(
+            select(ExamAnswerImage)
+            .where(ExamAnswerImage.answer_id == answer_id)
+            .order_by(ExamAnswerImage.position)
+        )
+    ).all()
+    assert [(i.position, i.mime) for i in images] == [
+        (1, "image/png"),
+        (2, "image/jpeg"),
+        (3, "image/webp"),
+    ]
+    assert (await db_session.get(ExamAnswer, answer_id)).text == "Nachtrag"
+    page = await client.get(f"/api/exam-answers/{answer_id}/images/2")
+    assert (page.status_code, page.content) == (200, JPEG)
+    assert page.headers["content-type"] == "image/jpeg"
+    assert (await client.get(f"/api/exam-answers/{answer_id}/images/4")).status_code == 404
+
+
+async def test_photos_alone_are_an_answer(api, clock, db_session, ready):
+    client, _ = api
+    _, row = ready
+    task = await sample(db_session, row, "b")
+
+    resp = await client.post(
+        f"/api/exam-tasks/{task.id}/answers", files=[("images", ("s.png", PNG, "image/png"))]
+    )
+
+    assert resp.status_code == 202
+    assert (await db_session.get(ExamAnswer, resp.json()["id"])).text is None
+
+
+@pytest.mark.parametrize(
+    ("key", "pages", "status", "detail"),
+    [
+        ("b", [PNG] * 11, 422, "Höchstens 10 Seiten pro Antwort."),
+        ("b", [PNG, b"GIF89a erfunden"], 422, "Seite 2 ist kein JPEG-, PNG- oder WebP-Bild."),
+        ("b", [PNG + b"x" * (3 * 1024 * 1024)], 413, None),
+        ("a", [PNG], 422, "Einen Fehlertext beantwortest du Zeile für Zeile."),
+    ],
+)
+async def test_photo_limits(api, clock, db_session, ready, key, pages, status, detail):
+    client, _ = api
+    _, row = ready
+    task = await sample(db_session, row, key)
+    files = [("images", (f"s{n}.png", data, "image/png")) for n, data in enumerate(pages)]
+
+    resp = await client.post(f"/api/exam-tasks/{task.id}/answers", files=files)
+
+    assert resp.status_code == status
+    expected = detail or "Seite 1: Die Datei ist zu groß (höchstens 3 MB)."
+    assert resp.json()["detail"] == expected
+    assert (await db_session.scalars(select(ExamAnswer))).all() == []
+
+
+async def test_a_task_still_being_written_takes_no_answer(api, clock, db_session, ready):
+    client, _ = api
+    _, row = ready
+    task = await make_generated(db_session, row, "b", "b1", status=ExamTaskStatus.generating)
+
+    resp = await client.post(f"/api/exam-tasks/{task.id}/answers", json={"text": "x"})
+
+    assert (resp.status_code, resp.json()["detail"]) == (
+        409,
+        "Diese Aufgabe ist noch nicht fertig.",
+    )
+    assert (await client.get(f"/api/exam-tasks/{task.id}")).status_code == 404
+
+
+async def test_an_answer_shows_its_state_and_after_grading_the_solution(
+    api, clock, db_session, ready
+):
+    client, _ = api
+    _, row = ready
+    task = await sample(db_session, row, "b")
+    answer = await make_answer(
+        db_session, task, text="Mein Bericht.", images=(("image/png", PNG),), created_at=NOW
+    )
+
+    waiting = (await client.get(f"/api/exam-answers/{answer.id}")).json()
+    assert waiting == {
+        "id": answer.id,
+        "task_id": task.id,
+        "practice_exam_id": None,
+        "status": "submitted",
+        "error": None,
+        "waiting_reason": None,
+        "text": "Mein Bericht.",
+        "lines": None,
+        "pages": 1,
+        "created_at": "2026-12-01T11:00:00Z",
+        "graded_at": None,
+        "result": None,
+        "expected": None,
+    }
+
+    answer.status = ExamAnswerStatus.graded
+    answer.graded_at = NOW
+    answer.result = {
+        **graded(7.5, 16),
+        "transcript": "Abschrift",
+        "marked_errors": [{"quote": "seid", "correction": "seit", "kind": "spelling"}],
+    }
+    await db_session.flush()
+
+    done = (await client.get(f"/api/exam-answers/{answer.id}")).json()
+    assert done["status"] == "graded"
+    assert done["expected"] == "Erwartete Lösung für Bericht."
+    assert done["result"] == {
+        "criteria": [{"criterion": "Kriterium 1", "max": 16, "awarded": 7.5, "comment": "ok"}],
+        "points": 7.5,
+        "max_points": 16,
+        "marked_errors": [{"quote": "seid", "correction": "seit", "kind": "spelling"}],
+        "transcript": "Abschrift",
+        "feedback": "Weiter so.",
+        "known_errors": None,
+    }
+    history = (await client.get(f"/api/exam-tasks/{task.id}/answers")).json()
+    assert history == [
+        {
+            "id": answer.id,
+            "status": "graded",
+            "created_at": "2026-12-01T11:00:00Z",
+            "points": 7.5,
+            "max_points": 16,
+        }
+    ]
+
+
+async def test_a_failed_grading_can_be_retried(api, clock, db_session, ready):
+    client, _ = api
+    _, row = ready
+    task = await sample(db_session, row, "b")
+    failed = await make_answer(
+        db_session, task, text="x", status=ExamAnswerStatus.failed, error="Weg."
+    )
+    queued = await make_answer(db_session, task, text="y")
+
+    resp = await client.post(f"/api/exam-answers/{failed.id}/retry")
+    again = await client.post(f"/api/exam-answers/{queued.id}/retry")
+
+    assert resp.status_code == 202
+    assert (resp.json()["status"], resp.json()["error"]) == ("submitted", None)
+    assert (again.status_code, again.json()["detail"]) == (
+        409,
+        "Nur eine fehlgeschlagene Bewertung lässt sich wiederholen.",
+    )
+
+
+async def test_unknown_answers_and_tasks_are_404(api, clock):
+    client, _ = api
+
+    assert (await client.get("/api/exam-answers/999")).status_code == 404
+    assert (await client.get("/api/exam-tasks/999")).status_code == 404
+    resp = await client.post("/api/exam-tasks/999/answers", json={"text": "x"})
+    assert (resp.status_code, resp.json()["detail"]) == (404, "Aufgabe nicht gefunden.")
+
+
+async def test_a_practice_exam_runs_on_the_sample_tasks(api, clock, db_session, ready):
+    client, _ = api
+    subject, _ = ready
+
+    resp = await client.post(f"/api/subjects/{subject.id}/practice-exams")
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["deadline"] == "2026-12-01T12:30:00Z"
+    assert body["answers_until"] == "2026-12-01T12:45:00Z"
+    assert (body["finished_at"], body["expired"], body["grading"]) == (None, False, False)
+    assert (body["pass_mark"], body["points"], body["max_points"], body["passed"]) == (
+        50,
+        None,
+        None,
+        None,
+    )
+    assert [e["task"]["task_key"] for e in body["entries"]] == ["a", "b"]
+    assert [e["task"]["source"] for e in body["entries"]] == ["sample", "sample"]
+    assert [e["answer"] for e in body["entries"]] == [None, None]
+
+    again = await client.post(f"/api/subjects/{subject.id}/practice-exams")
+    assert (again.status_code, again.json()["detail"]) == (
+        409,
+        "Für dieses Fach läuft schon eine Probeklausur.",
+    )
+
+
+async def test_answers_in_a_practice_exam_replace_each_other_until_the_time_is_up(
+    api, clock, db_session, ready
+):
+    client, _ = api
+    subject, _ = ready
+    exam = (await client.post(f"/api/subjects/{subject.id}/practice-exams")).json()
+    task_id = exam["entries"][1]["task"]["id"]
+
+    first = await client.post(f"/api/exam-tasks/{task_id}/answers", json={"text": "Entwurf"})
+    clock.now = NOW + timedelta(minutes=100)
+    second = await client.post(
+        f"/api/exam-tasks/{task_id}/answers", files=[("images", ("s.png", PNG, "image/png"))]
+    )
+    clock.now = NOW + timedelta(minutes=106)
+    late = await client.post(f"/api/exam-tasks/{task_id}/answers", json={"text": "zu spät"})
+
+    assert (first.status_code, second.status_code) == (202, 202)
+    assert (late.status_code, late.json()["detail"]) == (409, "Zeit abgelaufen")
+    answers = (await db_session.scalars(select(ExamAnswer))).all()
+    assert [(a.id, a.practice_exam_id) for a in answers] == [(second.json()["id"], exam["id"])]
+    shown = (await client.get(f"/api/practice-exams/{exam['id']}")).json()
+    assert shown["expired"] is True
+    assert shown["entries"][1]["answer"]["id"] == second.json()["id"]
+    assert shown["entries"][1]["answer"]["pages"] == 1
+
+
+async def test_finishing_a_practice_exam_grades_it_against_the_pass_mark(
+    api, clock, db_session, ready
+):
+    client, _ = api
+    subject, _ = ready
+    exam = (await client.post(f"/api/subjects/{subject.id}/practice-exams")).json()
+    task_id = exam["entries"][1]["task"]["id"]
+    answer = (
+        await client.post(f"/api/exam-tasks/{task_id}/answers", json={"text": "Bericht"})
+    ).json()
+
+    clock.now = NOW + timedelta(minutes=30)
+    finished = await client.post(f"/api/practice-exams/{exam['id']}/finish")
+
+    body = finished.json()
+    assert finished.status_code == 200
+    assert body["finished_at"] == "2026-12-01T11:30:00Z"
+    assert (body["grading"], body["points"], body["passed"]) == (True, None, None)
+    assert body["entries"][0]["answer"]["status"] == "graded"
+    assert body["entries"][0]["answer"]["result"]["points"] == 0
+    assert body["entries"][1]["answer"]["status"] == "submitted"
+
+    row = await db_session.get(ExamAnswer, answer["id"])
+    row.status, row.result, row.graded_at = ExamAnswerStatus.graded, graded(10, 16), NOW
+    await settle_exam(db_session, exam["id"])
+
+    done = (await client.get(f"/api/practice-exams/{exam['id']}")).json()
+    assert (done["grading"], done["points"], done["max_points"], done["passed"]) == (
+        False,
+        10,
+        20,
+        True,
+    )
+    assert done["entries"][1]["answer"]["expected"] == "Erwartete Lösung für Bericht."
+    history = (await client.get(f"/api/subjects/{subject.id}/practice-exams")).json()
+    assert history == [
+        {
+            "id": exam["id"],
+            "started_at": "2026-12-01T11:00:00Z",
+            "deadline": "2026-12-01T12:30:00Z",
+            "finished_at": "2026-12-01T11:30:00Z",
+            "points": 10,
+            "max_points": 20,
+            "passed": True,
+        }
+    ]
+    assert (await client.post(f"/api/practice-exams/{exam['id']}/finish")).status_code == 200
+
+
+async def test_a_long_forgotten_practice_exam_is_finished_when_a_new_one_starts(
+    api, clock, db_session, ready
+):
+    client, _ = api
+    subject, row = ready
+    old = (await client.post(f"/api/subjects/{subject.id}/practice-exams")).json()
+    for key in ("a", "b"):
+        await make_generated(db_session, row, key, "a1" if key == "a" else "b1")
+
+    clock.now = NOW + timedelta(minutes=181)
+    new = await client.post(f"/api/subjects/{subject.id}/practice-exams")
+
+    assert new.status_code == 201
+    assert new.json()["id"] != old["id"]
+    stale = await db_session.get(PracticeExam, old["id"])
+    assert stale.finished_at == NOW + timedelta(minutes=181)
+
+
+async def test_practice_exams_need_a_ready_blueprint(api, clock, db_session):
+    client, _ = api
+    subject = await make_subject(db_session, "Deutsch")
+
+    none = await client.post(f"/api/subjects/{subject.id}/practice-exams")
+    await make_blueprint(db_session, subject)
+    pending = await client.post(f"/api/subjects/{subject.id}/practice-exams")
+
+    assert (none.status_code, none.json()["detail"]) == (
+        404,
+        "Für dieses Fach gibt es noch keine Musterklausur.",
+    )
+    assert (pending.status_code, pending.json()["detail"]) == (
+        409,
+        "Die Musterklausur ist noch nicht ausgewertet.",
+    )
+    assert (await client.get("/api/practice-exams/999")).status_code == 404
+
+
+async def test_the_next_task_to_practise_comes_from_subjects_with_a_near_sitting(
+    api, clock, db_session
+):
+    client, _ = api
+    near = await make_subject(db_session, "Deutsch", sitting=date(2027, 1, 10))
+    far = await make_subject(db_session, "Recht", sitting=date(2027, 9, 10))
+    await make_ready_blueprint(db_session, near)
+    await make_ready_blueprint(db_session, far)
+
+    resp = await client.get("/api/practice/next")
+
+    assert resp.status_code == 200
+    assert resp.json() == [
+        {
+            "subject_id": near.id,
+            "subject_name": "Deutsch",
+            "task_key": "b",
+            "task_title": "Bericht oder Vorgangsbeschreibung",
+            "kind": "written",
+            "points": 16,
+            "never_tried": True,
+            "share": None,
+            "sitting": "2027-01-10",
+        }
+    ]

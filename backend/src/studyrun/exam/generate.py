@@ -1,0 +1,257 @@
+from __future__ import annotations
+
+import logging
+from collections import defaultdict
+from datetime import datetime, timedelta
+
+from sqlalchemy import delete, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from studyrun.ai.budget import BudgetExceeded
+from studyrun.ai.llm import LLM, LLMBusy, LLMUnavailable
+from studyrun.exam import prompts
+from studyrun.exam.extract import WAITING_FOR_BUDGET, task_payload
+from studyrun.exam.schemas import (
+    BlueprintInvalid,
+    BlueprintTask,
+    Variant,
+    check_variant,
+    stored_task,
+)
+from studyrun.exam.waiting import BUSY_TOO_LONG, busy_since
+from studyrun.models.db import (
+    BlueprintStatus,
+    Booklet,
+    Chapter,
+    ChapterStatus,
+    ExamBlueprint,
+    ExamTask,
+    ExamTaskSource,
+    ExamTaskStatus,
+    Feature,
+    Module,
+)
+
+log = logging.getLogger(__name__)
+
+GENERATION_FAILED = "Unerwarteter Fehler beim Schreiben der neuen Variante."
+WAITING_FOR_API = "Claude ist gerade ausgelastet, die neue Variante wird gleich geschrieben."
+
+RETRY_AFTER = timedelta(hours=1)
+MAX_FAILURES_PER_DAY = 3
+EARLIER_SHOWN = 5
+EARLIER_CHARS = 600
+# Roughly 15k tokens of chapter summaries: enough to set the topics of a variant without
+# making every variant pay for a whole subject.
+KNOWLEDGE_CHARS = 60_000
+
+_GENERATED = ExamTask.source == ExamTaskSource.generated
+
+
+def blueprint_task(blueprint: ExamBlueprint, task_key: str) -> BlueprintTask | None:
+    for task in blueprint.tasks:
+        if task["key"] == task_key:
+            return stored_task(task)
+    return None
+
+
+def _needs_variant(rows: list[ExamTask], now: datetime) -> bool:
+    if any(
+        r.status == ExamTaskStatus.generating
+        or (r.status == ExamTaskStatus.ready and r.handed_out_at is None)
+        for r in rows
+    ):
+        return False
+    failures = [
+        r.created_at
+        for r in rows
+        if r.status == ExamTaskStatus.failed and r.created_at > now - timedelta(days=1)
+    ]
+    if len(failures) >= MAX_FAILURES_PER_DAY:
+        return False
+    return not failures or max(failures) <= now - RETRY_AFTER
+
+
+async def refill_stock(session: AsyncSession, now: datetime) -> None:
+    await session.execute(
+        delete(ExamTask).where(
+            _GENERATED,
+            ExamTask.status == ExamTaskStatus.generating,
+            ExamTask.blueprint_id.in_(
+                select(ExamBlueprint.id).where(ExamBlueprint.replaced_at.is_not(None))
+            ),
+        )
+    )
+    blueprints = await session.scalars(
+        select(ExamBlueprint)
+        .where(ExamBlueprint.status == BlueprintStatus.ready, ExamBlueprint.replaced_at.is_(None))
+        .order_by(ExamBlueprint.id)
+    )
+    for blueprint in blueprints.all():
+        existing: dict[tuple[str, str], list[ExamTask]] = defaultdict(list)
+        for row in await session.scalars(
+            select(ExamTask).where(ExamTask.blueprint_id == blueprint.id, _GENERATED)
+        ):
+            existing[(row.task_key, row.alternative)].append(row)
+        for task in blueprint.tasks:
+            for alternative in task["alternatives"]:
+                if _needs_variant(existing[(task["key"], alternative["key"])], now):
+                    session.add(
+                        ExamTask(
+                            blueprint_id=blueprint.id,
+                            task_key=task["key"],
+                            alternative=alternative["key"],
+                            source=ExamTaskSource.generated,
+                            status=ExamTaskStatus.generating,
+                            payload={},
+                            created_at=now,
+                        )
+                    )
+    await session.flush()
+
+
+async def generating_tasks(session: AsyncSession, day_start: datetime) -> list[int]:
+    ids = await session.scalars(
+        select(ExamTask.id)
+        .join(ExamBlueprint, ExamBlueprint.id == ExamTask.blueprint_id)
+        .where(
+            _GENERATED,
+            ExamTask.status == ExamTaskStatus.generating,
+            ExamBlueprint.replaced_at.is_(None),
+            or_(
+                ExamTask.waiting_since.is_(None),
+                ExamTask.waiting_since < day_start,
+                ExamTask.waiting_reason == WAITING_FOR_API,
+            ),
+        )
+        .order_by(ExamTask.id)
+    )
+    return list(ids)
+
+
+async def _knowledge(session: AsyncSession, subject_id: int) -> list[prompts.Knowledge]:
+    rows = await session.execute(
+        select(Chapter.title, Chapter.summary, Chapter.concepts)
+        .join(Booklet, Booklet.id == Chapter.booklet_id)
+        .join(Module, Module.id == Booklet.module_id)
+        .where(
+            Module.subject_id == subject_id,
+            Chapter.summary.is_not(None),
+            Chapter.status != ChapterStatus.skipped,
+        )
+        .order_by(Module.position, Booklet.id, Chapter.index)
+    )
+    knowledge: list[prompts.Knowledge] = []
+    used = 0
+    for title, summary, concepts in rows:
+        entry = prompts.Knowledge(
+            title, summary or "", [(c["term"], c["explanation"]) for c in concepts]
+        )
+        used += len(entry.summary) + sum(len(t) + len(e) for t, e in entry.concepts)
+        if used > KNOWLEDGE_CHARS:
+            break
+        knowledge.append(entry)
+    return knowledge
+
+
+async def _earlier(session: AsyncSession, task: ExamTask) -> list[str]:
+    payloads = await session.scalars(
+        select(ExamTask.payload)
+        .where(
+            ExamTask.blueprint_id == task.blueprint_id,
+            ExamTask.task_key == task.task_key,
+            ExamTask.alternative == task.alternative,
+            ExamTask.status == ExamTaskStatus.ready,
+            _GENERATED,
+        )
+        .order_by(ExamTask.id.desc())
+        .limit(EARLIER_SHOWN)
+    )
+    return [payload["material"][:EARLIER_CHARS] for payload in payloads]
+
+
+async def _load(session: AsyncSession, task_id: int) -> tuple[ExamTask, ExamBlueprint] | None:
+    row = (
+        await session.execute(
+            select(ExamTask, ExamBlueprint)
+            .join(ExamBlueprint, ExamBlueprint.id == ExamTask.blueprint_id)
+            .where(
+                ExamTask.id == task_id,
+                ExamTask.status == ExamTaskStatus.generating,
+                ExamBlueprint.replaced_at.is_(None),
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    return None if row is None else (row[0], row[1])
+
+
+async def _fail(session: AsyncSession, task: ExamTask, message: str) -> None:
+    task.status = ExamTaskStatus.failed
+    task.error = message
+    task.waiting_reason = None
+    task.waiting_since = None
+    await session.flush()
+
+
+async def _wait(session: AsyncSession, task: ExamTask, reason: str, since: datetime) -> None:
+    task.waiting_reason = reason
+    task.waiting_since = since
+    await session.flush()
+
+
+async def generate_task(session: AsyncSession, llm: LLM, task_id: int, now: datetime) -> None:
+    loaded = await _load(session, task_id)
+    if loaded is None:
+        return
+    task, blueprint = loaded
+    spec = blueprint_task(blueprint, task.task_key)
+    if spec is None:
+        await _fail(session, task, GENERATION_FAILED)
+        return
+    try:
+        produced = await llm.structured(
+            session=session,
+            feature=Feature.exam_build,
+            system=prompts.GENERATION_SYSTEM,
+            content=prompts.generation_request(
+                spec,
+                task.alternative,
+                await _knowledge(session, blueprint.subject_id),
+                await _earlier(session, task),
+            ),
+            schema=Variant,
+            now=now,
+        )
+    except BudgetExceeded:
+        await _wait(session, task, WAITING_FOR_BUDGET, now)
+        return
+    except LLMBusy:
+        since = busy_since(task.waiting_reason, task.waiting_since, WAITING_FOR_API, now)
+        if since is None:
+            await _fail(session, task, BUSY_TOO_LONG)
+        else:
+            await _wait(session, task, WAITING_FOR_API, since)
+        return
+    except LLMUnavailable as error:
+        await _fail(session, task, error.reason)
+        return
+    except Exception:
+        log.exception("could not generate exam task %s", task_id)
+        await _fail(session, task, GENERATION_FAILED)
+        return
+
+    try:
+        alternative = check_variant(spec, task.alternative, produced)
+        async with session.begin_nested():
+            task.payload = task_payload(spec, alternative)
+            task.status = ExamTaskStatus.ready
+            task.error = None
+            task.waiting_reason = None
+            task.waiting_since = None
+            await session.flush()
+    except BlueprintInvalid as error:
+        await _fail(session, task, error.message_de)
+    except Exception:
+        log.exception("could not store exam task %s", task_id)
+        await _fail(session, task, GENERATION_FAILED)

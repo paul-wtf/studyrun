@@ -70,6 +70,8 @@ def upgrade() -> None:
             "status", _enum("examtaskstatus", "ready", "generating", "failed"), nullable=False
         ),
         sa.Column("error", sa.Text(), nullable=True),
+        sa.Column("waiting_reason", sa.Text(), nullable=True),
+        sa.Column("waiting_since", sa.DateTime(timezone=True), nullable=True),
         sa.Column("payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("handed_out_at", sa.DateTime(timezone=True), nullable=True),
         _created_at(),
@@ -122,6 +124,8 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("error", sa.Text(), nullable=True),
+        sa.Column("waiting_reason", sa.Text(), nullable=True),
+        sa.Column("waiting_since", sa.DateTime(timezone=True), nullable=True),
         sa.Column("result", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         _created_at(),
         sa.Column("graded_at", sa.DateTime(timezone=True), nullable=True),

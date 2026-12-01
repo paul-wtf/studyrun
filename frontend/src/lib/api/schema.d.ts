@@ -639,6 +639,178 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/subjects/{subject_id}/practice/{task_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Practise Task */
+        post: operations["practise_task_api_subjects__subject_id__practice__task_key__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-tasks/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Exam Task */
+        get: operations["get_exam_task_api_exam_tasks__task_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-tasks/{task_id}/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Task Answers */
+        get: operations["list_task_answers_api_exam_tasks__task_id__answers_get"];
+        put?: never;
+        /** Submit Answer */
+        post: operations["submit_answer_api_exam_tasks__task_id__answers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-answers/{answer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Answer */
+        get: operations["get_answer_api_exam_answers__answer_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-answers/{answer_id}/images/{n}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Answer Image */
+        get: operations["get_answer_image_api_exam_answers__answer_id__images__n__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-answers/{answer_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Answer */
+        post: operations["retry_answer_api_exam_answers__answer_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/subjects/{subject_id}/practice-exams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Exams */
+        get: operations["list_exams_api_subjects__subject_id__practice_exams_get"];
+        put?: never;
+        /** Start Exam */
+        post: operations["start_exam_api_subjects__subject_id__practice_exams_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/practice-exams/{exam_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Exam */
+        get: operations["get_exam_api_practice_exams__exam_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/practice-exams/{exam_id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finish Exam */
+        post: operations["finish_exam_api_practice_exams__exam_id__finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/practice/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Practice Next */
+        get: operations["practice_next_api_practice_next_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -650,12 +822,63 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** AnswerCreatedOut */
+        AnswerCreatedOut: {
+            /** Id */
+            id: number;
+            status: components["schemas"]["ExamAnswerStatus"];
+        };
         /** AnswerIn */
         AnswerIn: {
             /** Answer */
             answer: {
                 [key: string]: unknown;
             };
+        };
+        /** AnswerOut */
+        AnswerOut: {
+            /** Id */
+            id: number;
+            /** Task Id */
+            task_id: number;
+            /** Practice Exam Id */
+            practice_exam_id: number | null;
+            status: components["schemas"]["ExamAnswerStatus"];
+            /** Error */
+            error: string | null;
+            /** Waiting Reason */
+            waiting_reason: string | null;
+            /** Text */
+            text: string | null;
+            /** Lines */
+            lines: string[] | null;
+            /** Pages */
+            pages: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Graded At */
+            graded_at: string | null;
+            result: components["schemas"]["ResultOut"] | null;
+            /** Expected */
+            expected: string | null;
+        };
+        /** AnswerSummaryOut */
+        AnswerSummaryOut: {
+            /** Id */
+            id: number;
+            status: components["schemas"]["ExamAnswerStatus"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Points */
+            points: number | null;
+            /** Max Points */
+            max_points: number | null;
         };
         /** AttemptCreate */
         AttemptCreate: {
@@ -907,6 +1130,13 @@ export interface components {
             /** Exam Remaining Today */
             exam_remaining_today: number;
         };
+        /** CriterionOut */
+        CriterionOut: {
+            /** Criterion */
+            criterion: string;
+            /** Points */
+            points: number;
+        };
         /** CurrentRunOut */
         CurrentRunOut: {
             run: components["schemas"]["RunOut"] | null;
@@ -919,6 +1149,16 @@ export interface components {
              */
             done: true;
         };
+        /**
+         * ExamAnswerStatus
+         * @enum {string}
+         */
+        ExamAnswerStatus: "submitted" | "grading" | "graded" | "failed";
+        /**
+         * ExamTaskSource
+         * @enum {string}
+         */
+        ExamTaskSource: "sample" | "generated";
         /** FitOut */
         FitOut: {
             /** Fits */
@@ -1091,6 +1331,34 @@ export interface components {
          * @enum {string}
          */
         ItemKind: "mc" | "true_false" | "cloze" | "free";
+        /** KnownErrorOut */
+        KnownErrorOut: {
+            /** Line */
+            line: number;
+            /** Wrong */
+            wrong: string;
+            /** Right */
+            right: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "spelling" | "punctuation" | "grammar";
+            /** Corrected */
+            corrected: boolean;
+        };
+        /** MarkedErrorOut */
+        MarkedErrorOut: {
+            /** Quote */
+            quote: string;
+            /** Correction */
+            correction: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "spelling" | "punctuation" | "grammar" | "expression" | "content";
+        };
         /** McQuestionOut */
         McQuestionOut: {
             /** Id */
@@ -1332,6 +1600,128 @@ export interface components {
             pace_per_day: number;
             fit: components["schemas"]["FitOut"];
         };
+        /** PracticeExamEntryOut */
+        PracticeExamEntryOut: {
+            task: components["schemas"]["PracticeTaskOut"];
+            answer: components["schemas"]["AnswerOut"] | null;
+        };
+        /** PracticeExamOut */
+        PracticeExamOut: {
+            /** Id */
+            id: number;
+            /** Subject Id */
+            subject_id: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Deadline
+             * Format: date-time
+             */
+            deadline: string;
+            /**
+             * Answers Until
+             * Format: date-time
+             */
+            answers_until: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Expired */
+            expired: boolean;
+            /** Grading */
+            grading: boolean;
+            /** Pass Mark */
+            pass_mark: number;
+            /** Points */
+            points: number | null;
+            /** Max Points */
+            max_points: number | null;
+            /** Passed */
+            passed: boolean | null;
+            /** Entries */
+            entries: components["schemas"]["PracticeExamEntryOut"][];
+        };
+        /** PracticeExamSummaryOut */
+        PracticeExamSummaryOut: {
+            /** Id */
+            id: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Deadline
+             * Format: date-time
+             */
+            deadline: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Points */
+            points: number | null;
+            /** Max Points */
+            max_points: number | null;
+            /** Passed */
+            passed: boolean | null;
+        };
+        /** PracticeNextOut */
+        PracticeNextOut: {
+            /** Subject Id */
+            subject_id: number;
+            /** Subject Name */
+            subject_name: string;
+            /** Task Key */
+            task_key: string;
+            /** Task Title */
+            task_title: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "error_text" | "written";
+            /** Points */
+            points: number;
+            /** Never Tried */
+            never_tried: boolean;
+            /** Share */
+            share: number | null;
+            /** Sitting */
+            sitting: string | null;
+        };
+        /** PracticeTaskOut */
+        PracticeTaskOut: {
+            /** Id */
+            id: number;
+            /** Subject Id */
+            subject_id: number;
+            /** Task Key */
+            task_key: string;
+            /** Title */
+            title: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "error_text" | "written";
+            source: components["schemas"]["ExamTaskSource"];
+            /** Points */
+            points: number;
+            /** Suggested Minutes */
+            suggested_minutes: number;
+            /** Intro */
+            intro: string;
+            /** Instructions */
+            instructions: string;
+            /** Material */
+            material: string;
+            /** Lines */
+            lines: components["schemas"]["TextLineOut"][] | null;
+            /** Criteria */
+            criteria: components["schemas"]["CriterionOut"][];
+            alternative: components["schemas"]["AlternativeOut"];
+        };
         /** PreferencesIn */
         PreferencesIn: {
             /** Study Minutes Per Week */
@@ -1362,6 +1752,34 @@ export interface components {
             today: components["schemas"]["TodayOut"];
             /** Subjects */
             subjects: components["schemas"]["SubjectProgressOut"][];
+        };
+        /** ResultCriterionOut */
+        ResultCriterionOut: {
+            /** Criterion */
+            criterion: string;
+            /** Max */
+            max: number;
+            /** Awarded */
+            awarded: number;
+            /** Comment */
+            comment: string;
+        };
+        /** ResultOut */
+        ResultOut: {
+            /** Criteria */
+            criteria: components["schemas"]["ResultCriterionOut"][];
+            /** Points */
+            points: number;
+            /** Max Points */
+            max_points: number;
+            /** Marked Errors */
+            marked_errors: components["schemas"]["MarkedErrorOut"][];
+            /** Transcript */
+            transcript: string | null;
+            /** Feedback */
+            feedback: string;
+            /** Known Errors */
+            known_errors?: components["schemas"]["KnownErrorOut"][] | null;
         };
         /** RunOut */
         RunOut: {
@@ -1494,6 +1912,13 @@ export interface components {
             introduced: number;
             /** Solid */
             solid: number;
+        };
+        /** TextLineOut */
+        TextLineOut: {
+            /** Text */
+            text: string;
+            /** Errors */
+            errors: number;
         };
         /** TodayOut */
         TodayOut: {
@@ -2859,6 +3284,384 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    practise_task_api_subjects__subject_id__practice__task_key__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subject_id: number;
+                task_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeTaskOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_exam_task_api_exam_tasks__task_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeTaskOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_task_answers_api_exam_tasks__task_id__answers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerSummaryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_answer_api_exam_tasks__task_id__answers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Text */
+                    text?: string | null;
+                    /** Lines */
+                    lines?: string[] | null;
+                };
+                "multipart/form-data": {
+                    text?: string;
+                    images?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerCreatedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_answer_api_exam_answers__answer_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                answer_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_answer_image_api_exam_answers__answer_id__images__n__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                answer_id: number;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                    "image/png": unknown;
+                    "image/webp": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_answer_api_exam_answers__answer_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                answer_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_exams_api_subjects__subject_id__practice_exams_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subject_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeExamSummaryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_exam_api_subjects__subject_id__practice_exams_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subject_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeExamOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_exam_api_practice_exams__exam_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exam_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeExamOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    finish_exam_api_practice_exams__exam_id__finish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exam_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeExamOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    practice_next_api_practice_next_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeNextOut"][];
                 };
             };
         };

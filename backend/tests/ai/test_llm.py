@@ -188,7 +188,7 @@ async def test_exam_calls_stream_with_room_for_a_whole_exam(db_session):
     assert body["max_tokens"] == 64_000
     assert body["output_config"]["effort"] == "high"
     assert body["fallbacks"] == "default"
-    assert api.requests[0].extensions["timeout"]["read"] == 120
+    assert api.requests[0].extensions["timeout"]["read"] == 300
     [call] = await _calls(db_session)
     assert (call.feature, call.cost_usd) == (Feature.exam_build, Decimal("0.008000"))
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -65,7 +65,7 @@ class BlueprintInvalid(Exception):
         self.message_de = message_de
 
 
-def _points(value: float) -> str:
+def format_points(value: float) -> str:
     return f"{value:g}".replace(".", ",")
 
 
@@ -108,11 +108,65 @@ def _check_task(task: BlueprintTask) -> None:
         criteria_sum = sum(c.points for c in alternative.criteria)
         if not _same(criteria_sum, task.points):
             raise BlueprintInvalid(
-                f"Die Kriterien von Aufgabe {name} ergeben {_points(criteria_sum)} statt "
-                f"{_points(task.points)} Punkte."
+                f"Die Kriterien von Aufgabe {name} ergeben {format_points(criteria_sum)} statt "
+                f"{format_points(task.points)} Punkte."
             )
         if task.kind == "error_text" and alternative.has_material:
             _check_error_text(name, alternative)
+
+
+def stored_task(data: dict[str, Any]) -> BlueprintTask:
+    alternatives = [{"lines": [], "errors": [], **alt} for alt in data["alternatives"]]
+    return BlueprintTask.model_validate({**data, "alternatives": alternatives})
+
+
+class Variant(BaseModel):
+    instructions: str
+    material: str
+    expected: str
+    criteria: list[Criterion]
+    lines: list[TextLine]
+    errors: list[TextError]
+
+
+def check_variant(task: BlueprintTask, alternative_key: str, variant: Variant) -> Alternative:
+    title = next(alt.title for alt in task.alternatives if alt.key == alternative_key)
+    alternative = Alternative(key=alternative_key, title=title, **variant.model_dump())
+    _check_task(task.model_copy(update={"alternatives": [alternative]}))
+    return alternative
+
+
+MarkKind = Literal["spelling", "punctuation", "grammar", "expression", "content"]
+
+
+class CriterionGrade(BaseModel):
+    awarded: float
+    comment: str
+
+
+class MarkedError(BaseModel):
+    quote: str
+    correction: str
+    kind: MarkKind
+
+
+class WrittenGrading(BaseModel):
+    criteria: list[CriterionGrade]
+    marked_errors: list[MarkedError]
+    transcript: str
+    feedback: str
+
+
+class ErrorCheck(BaseModel):
+    number: int
+    corrected: bool
+
+
+class ErrorTextGrading(BaseModel):
+    criteria: list[CriterionGrade]
+    errors: list[ErrorCheck]
+    introduced: list[MarkedError]
+    feedback: str
 
 
 def check_blueprint(blueprint: Blueprint) -> Blueprint:
@@ -125,8 +179,8 @@ def check_blueprint(blueprint: Blueprint) -> Blueprint:
     task_sum = sum(task.points for task in blueprint.tasks)
     if not _same(task_sum, blueprint.total_points):
         raise BlueprintInvalid(
-            f"Die Aufgaben ergeben {_points(task_sum)} statt "
-            f"{_points(blueprint.total_points)} Punkte."
+            f"Die Aufgaben ergeben {format_points(task_sum)} statt "
+            f"{format_points(blueprint.total_points)} Punkte."
         )
     for task in blueprint.tasks:
         _check_task(task)

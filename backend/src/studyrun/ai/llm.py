@@ -41,7 +41,7 @@ _STREAMED = {Feature.exam, Feature.exam_build}
 # A stream's read timeout is the longest silence between events, so it catches a stalled
 # call without limiting a long one. No retries: a retried call that the API already
 # started would be billed again without a ledger row.
-STREAM_IDLE_SECONDS = 120.0
+STREAM_IDLE_SECONDS = 300.0
 _BUSY_ERRORS = {"overloaded_error", "rate_limit_error"}
 # Two attempts of 10 s stay below the 30 s Kubernetes grace period, so a shutdown cannot
 # cut off a submit whose batch id never reaches the database.
