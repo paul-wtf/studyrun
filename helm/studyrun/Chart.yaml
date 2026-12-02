@@ -2,8 +2,8 @@ apiVersion: v2
 name: studyrun
 description: Single-user study app that turns course booklets into spaced-repetition runs
 type: application
-version: 0.5.0
-appVersion: "0.5.0"
+version: 0.6.0
+appVersion: "0.6.0"
 home: https://github.com/paul-wtf/studyrun
 sources:
   - https://github.com/paul-wtf/studyrun
