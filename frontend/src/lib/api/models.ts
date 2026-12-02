@@ -1,4 +1,4 @@
-import type { components } from './schema';
+import type { components, operations } from './schema';
 
 type S = components['schemas'];
 
@@ -55,3 +55,20 @@ export type MockResult = S['MockResultOut'];
 export type MockAnswer = S['MockAnswerOut'];
 export type GivenAnswer = S['GivenAnswerOut'];
 export type SelfRating = S['SelfRateIn']['rating'];
+export type Blueprint = S['BlueprintOut'];
+export type BlueprintTask = S['BlueprintTaskOut'];
+export type StoppedVariant = S['StoppedVariantOut'];
+export type AnswerLimits = S['AnswerLimitsOut'];
+export type PracticeTask = S['PracticeTaskOut'];
+export type ExamTaskKind = PracticeTask['kind'];
+export type ExamAnswer = S['AnswerOut'];
+export type ExamAnswerSummary = S['AnswerSummaryOut'];
+export type ExamAnswerCreated = S['AnswerCreatedOut'];
+export type ExamAnswerStatus = S['ExamAnswerStatus'];
+export type ExamResult = S['ResultOut'];
+export type MarkedErrorKind = S['MarkedErrorOut']['kind'];
+export type PracticeExam = S['PracticeExamOut'];
+export type PracticeExamSummary = S['PracticeExamSummaryOut'];
+export type PracticeNext = S['PracticeNextOut'];
+export type ExamAnswerIn =
+  operations['submit_answer_api_exam_tasks__task_id__answers_post']['requestBody']['content']['application/json'];

@@ -208,7 +208,7 @@
       {/if}
     </div>
   {:else if phase === 'exam' && exam && entry}
-    <h1 class="title">Bosskampf: {exam.subject_name}</h1>
+    <h1 class="title">Fragen-Test: {exam.subject_name}</h1>
     <div class="top">
       <span class="where" tabindex="-1" bind:this={where}>Frage {current + 1} von {total}</span>
       <MockTimer deadline={exam.deadline} {offset} onexpire={expire} />

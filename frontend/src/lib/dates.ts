@@ -63,3 +63,9 @@ export function countdown(from: string, to: string): string {
 export function deDateTime(instant: string): string {
   return stamp.format(new Date(instant));
 }
+
+const clockTime = new Intl.DateTimeFormat('de-DE', { timeZone: TIME_ZONE, hour: '2-digit', minute: '2-digit' });
+
+export function deTime(instant: string): string {
+  return clockTime.format(new Date(instant));
+}

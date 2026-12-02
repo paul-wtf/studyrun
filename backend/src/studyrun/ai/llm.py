@@ -23,8 +23,26 @@ T = TypeVar("T", bound=BaseModel)
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
-_EFFORT = {Feature.generate: "high", Feature.verify: "medium", Feature.grade: "low"}
-_MAX_TOKENS = {Feature.generate: 64_000, Feature.verify: 32_000, Feature.grade: 4_000}
+_EFFORT = {
+    Feature.generate: "high",
+    Feature.verify: "medium",
+    Feature.grade: "low",
+    Feature.exam: "high",
+    Feature.exam_build: "high",
+}
+_MAX_TOKENS = {
+    Feature.generate: 64_000,
+    Feature.verify: 32_000,
+    Feature.grade: 4_000,
+    Feature.exam: 16_000,
+    Feature.exam_build: 64_000,
+}
+_STREAMED = {Feature.exam, Feature.exam_build}
+# A stream's read timeout is the longest silence between events, so it catches a stalled
+# call without limiting a long one. No retries: a retried call that the API already
+# started would be billed again without a ledger row.
+STREAM_IDLE_SECONDS = 300.0
+_BUSY_ERRORS = {"overloaded_error", "rate_limit_error"}
 # Two attempts of 10 s stay below the 30 s Kubernetes grace period, so a shutdown cannot
 # cut off a submit whose batch id never reaches the database.
 SUBMIT_TIMEOUT_SECONDS = 10.0
@@ -47,6 +65,11 @@ class LLMUnavailable(Exception):
         self.retryable = retryable
 
 
+class LLMBusy(LLMUnavailable):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason, retryable=True)
+
+
 class LLM(Protocol):
     async def structured(
         self,
@@ -57,6 +80,9 @@ class LLM(Protocol):
         content: list[dict[str, Any]],
         schema: type[T],
         now: datetime,
+        model: str | None = None,
+        effort: str | None = None,
+        max_tokens: int | None = None,
     ) -> T: ...
 
 
@@ -125,8 +151,18 @@ def _parse[M: BaseModel](schema: type[M], message: Any) -> M:
         raise LLMUnavailable("Die Antwort von Claude hat nicht das erwartete Format.") from None
 
 
+def _busy(error: anthropic.APIStatusError) -> bool:
+    if error.status_code in (429, 529):
+        return True
+    body = error.body
+    inner = body.get("error") if isinstance(body, dict) else None
+    return isinstance(inner, dict) and inner.get("type") in _BUSY_ERRORS
+
+
 def _api_error(error: anthropic.AnthropicError) -> LLMUnavailable:
     log.warning("Claude API error: %s", error)
+    if isinstance(error, anthropic.APIStatusError) and _busy(error):
+        return LLMBusy("Die Claude-API ist gerade ausgelastet.")
     if isinstance(error, anthropic.APIStatusError):
         status = error.status_code
         return LLMUnavailable(
@@ -148,19 +184,29 @@ class AnthropicLLM:
             Feature.generate: self._settings.model_generate,
             Feature.verify: self._settings.model_verify,
             Feature.grade: self._settings.model_grade,
+            Feature.exam: self._settings.model_grade,
+            Feature.exam_build: self._settings.model_grade,
         }[feature]
 
     def _params(
-        self, feature: Feature, system: str, content: list[dict[str, Any]], schema: type[BaseModel]
+        self,
+        feature: Feature,
+        system: str,
+        content: list[dict[str, Any]],
+        schema: type[BaseModel],
+        *,
+        model: str | None = None,
+        effort: str | None = None,
+        max_tokens: int | None = None,
     ) -> dict[str, Any]:
         return {
-            "model": self._model(feature),
-            "max_tokens": _MAX_TOKENS[feature],
+            "model": model or self._model(feature),
+            "max_tokens": max_tokens or _MAX_TOKENS[feature],
             "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             "messages": [{"role": "user", "content": content}],
             "thinking": {"type": "adaptive"},
             "output_config": {
-                "effort": _EFFORT[feature],
+                "effort": effort or _EFFORT[feature],
                 "format": {"type": "json_schema", "schema": transform_schema(schema)},
             },
         }
@@ -174,13 +220,24 @@ class AnthropicLLM:
         now: datetime,
         *,
         batch: bool,
+        requested: str,
     ) -> None:
         try:
             await record_call(session, feature, model, usage, now, batch=batch)
         except UnknownModel:
-            requested = self._model(feature)
             log.warning("no price for %s, recording its usage at %s prices", model, requested)
             await record_call(session, feature, requested, usage, now, batch=batch)
+
+    async def _send(self, feature: Feature, params: dict[str, Any]) -> Any:
+        if feature not in _STREAMED:
+            return await self._client.beta.messages.create(
+                **params, fallbacks="default", betas=[FALLBACK_BETA]
+            )
+        client = self._client.with_options(max_retries=0, timeout=STREAM_IDLE_SECONDS)
+        async with client.beta.messages.stream(
+            **params, fallbacks="default", betas=[FALLBACK_BETA]
+        ) as stream:
+            return await stream.get_final_message()
 
     async def structured(
         self,
@@ -191,13 +248,17 @@ class AnthropicLLM:
         content: list[dict[str, Any]],
         schema: type[T],
         now: datetime,
+        model: str | None = None,
+        effort: str | None = None,
+        max_tokens: int | None = None,
     ) -> T:
         await ensure_budget(session, feature, self._settings, now)
-        params = self._params(feature, system, content, schema)
+        params = self._params(
+            feature, system, content, schema, model=model, effort=effort, max_tokens=max_tokens
+        )
+        requested = params["model"]
         try:
-            message = await self._client.beta.messages.create(
-                **params, fallbacks="default", betas=[FALLBACK_BETA]
-            )
+            message = await self._send(feature, params)
         except anthropic.AnthropicError as error:
             raise _api_error(error) from error
 
@@ -208,11 +269,24 @@ class AnthropicLLM:
         ]
         if attempts:
             for entry in attempts:
-                model = entry.model or params["model"]
-                await self._record(session, feature, model, _usage(entry), now, batch=False)
+                await self._record(
+                    session,
+                    feature,
+                    entry.model or requested,
+                    _usage(entry),
+                    now,
+                    batch=False,
+                    requested=requested,
+                )
         else:
             await self._record(
-                session, feature, message.model, _usage(message.usage), now, batch=False
+                session,
+                feature,
+                message.model,
+                _usage(message.usage),
+                now,
+                batch=False,
+                requested=requested,
             )
         return _parse(schema, message)
 
@@ -271,5 +345,13 @@ class AnthropicLLM:
         if result.type == "canceled":
             raise LLMUnavailable("Der Batch wurde abgebrochen.")
         message = result.message
-        await self._record(session, feature, message.model, _usage(message.usage), now, batch=True)
+        await self._record(
+            session,
+            feature,
+            message.model,
+            _usage(message.usage),
+            now,
+            batch=True,
+            requested=self._model(feature),
+        )
         return _parse(schema, message)

@@ -217,8 +217,17 @@ async def _run_lifespan(monkeypatch, enabled: bool) -> list[str]:
         await stop.wait()
         events.append("stopped")
 
+    async def fake_exam_workers(factory, llm, stop, *args, **kwargs):
+        events.append("exam started")
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            events.append("exam cancelled")
+            raise
+
     monkeypatch.setenv("STUDYRUN_WORKER_ENABLED", "true" if enabled else "false")
     monkeypatch.setattr(main, "run_worker", fake_worker)
+    monkeypatch.setattr(main, "run_exam_workers", fake_exam_workers)
     monkeypatch.setattr(main, "AnthropicLLM", lambda settings: object())
     get_settings.cache_clear()
     try:
@@ -232,7 +241,9 @@ async def _run_lifespan(monkeypatch, enabled: bool) -> list[str]:
 
 
 async def test_lifespan_runs_the_worker(monkeypatch):
-    assert await _run_lifespan(monkeypatch, True) == ["started", "serving", "stopped"]
+    events = await _run_lifespan(monkeypatch, True)
+    assert events[2:] == ["serving", "stopped", "exam cancelled"]
+    assert sorted(events[:2]) == ["exam started", "started"]
 
 
 async def test_lifespan_skips_the_worker_when_disabled(monkeypatch):

@@ -133,3 +133,20 @@ async def test_upgrade_matches_metadata(scratch, test_database):
             assert await sync_side.run_sync(diff) == []
     finally:
         await engine.dispose()
+
+
+async def test_downgrade_from_exam_practice_keeps_exam_costs_countable(scratch):
+    conn, _ = scratch
+    await conn.execute(_sql("upgrade", "0007"))
+    for feature in ("exam", "exam_build", "tutor"):
+        await conn.execute(
+            "INSERT INTO api_calls (at, feature, model, input_tokens, output_tokens, "
+            "cache_read_tokens, cache_write_tokens, batch, cost_usd) "
+            "VALUES (now(), $1, 'claude-opus-5-5', 0, 0, 0, 0, false, 0.1)",
+            feature,
+        )
+
+    await conn.execute(_sql("downgrade", "0007:0006"))
+
+    rows = await conn.fetch("SELECT feature FROM api_calls ORDER BY id")
+    assert [row["feature"] for row in rows] == ["grade", "generate", "tutor"]

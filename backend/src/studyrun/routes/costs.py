@@ -16,8 +16,9 @@ from studyrun.routes.modules import Session
 
 router = APIRouter()
 
-_GENERATION = (Feature.generate, Feature.verify)
+_GENERATION = (Feature.generate, Feature.verify, Feature.exam_build)
 _INTERACTIVE = (Feature.grade, Feature.tutor)
+_EXAM = (Feature.exam,)
 
 
 class Period(BaseModel):
@@ -32,6 +33,8 @@ class CostsOut(BaseModel):
     remaining_today: float
     generation_budget_today: float
     generation_remaining_today: float
+    exam_budget_today: float
+    exam_remaining_today: float
 
 
 async def _period(session: Session, start: datetime, end: datetime) -> dict[Feature, Decimal]:
@@ -73,4 +76,6 @@ async def costs(
         generation_remaining_today=_remaining(
             settings.generation_daily_budget_usd, today, _GENERATION
         ),
+        exam_budget_today=settings.daily_exam_cap_usd,
+        exam_remaining_today=_remaining(settings.daily_exam_cap_usd, today, _EXAM),
     )

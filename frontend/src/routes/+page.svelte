@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, SessionExpiredError } from '#lib/api/client.ts';
-  import { euro } from '#lib/format.ts';
+  import { goto } from '$app/navigation';
+  import { api, ApiError, errorText, SessionExpiredError } from '#lib/api/client.ts';
+  import { euro, points, tryLater } from '#lib/format.ts';
   import { countdown, deDate, today } from '#lib/dates.ts';
   import { deadlinesSoon, focusSubject, nextExam, STATE_LABEL } from '#lib/plan.ts';
   import WeekDots from '#lib/components/WeekDots.svelte';
 
-  import type { Costs, CurrentRun, Module, OpenRun, Plan, Progress } from '#lib/api/models.ts';
+  import type { Costs, CurrentRun, Module, OpenRun, Plan, PracticeNext, PracticeTask, Progress } from '#lib/api/models.ts';
 
   let costs = $state<Costs | null>(null);
   let ready = $state<boolean | null>(null);
@@ -15,12 +16,16 @@
   let plan = $state<Plan | null>(null);
   let progress = $state<Progress | null>(null);
   let openRuns = $state<OpenRun[]>([]);
+  let training = $state<PracticeNext[]>([]);
+  let picking = $state<number | null>(null);
+  let trainingErrors = $state<Record<number, string>>({});
 
   const day = today();
   const spent = (features: string[]) =>
     features.reduce((sum, f) => sum + (costs?.today.by_feature[f] ?? 0), 0);
   const grading = $derived(spent(['grade', 'tutor']));
-  const generation = $derived(spent(['generate', 'verify']));
+  const generation = $derived(spent(['generate', 'verify', 'exam_build']));
+  const examSpend = $derived(spent(['exam']));
   const next = $derived(plan ? nextExam(plan.entries, day) : undefined);
   const deadlines = $derived(plan ? deadlinesSoon(plan.entries, day) : []);
   const results = $derived(plan?.entries.filter((e) => e.state === 'needs_result') ?? []);
@@ -46,6 +51,35 @@
     }
   }
 
+  async function loadTraining() {
+    try {
+      training = await api.get<PracticeNext[]>('/api/practice/next');
+    } catch {
+      training = [];
+    }
+  }
+
+  async function practise(t: PracticeNext) {
+    picking = t.subject_id;
+    trainingErrors = { ...trainingErrors, [t.subject_id]: '' };
+    try {
+      const handed = await api.post<PracticeTask>(`/api/subjects/${t.subject_id}/practice/${encodeURIComponent(t.task_key)}`);
+      await goto(`/practice/${handed.id}`);
+    } catch (e) {
+      if (e instanceof SessionExpiredError) return;
+      trainingErrors = { ...trainingErrors, [t.subject_id]: e instanceof ApiError && e.status === 409 ? tryLater(errorText(e)) : errorText(e) };
+    } finally {
+      picking = null;
+    }
+  }
+
+  const trainingFacts = (t: PracticeNext) =>
+    [
+      t.subject_name,
+      `${points(t.points)} Punkte`,
+      t.never_tried ? 'noch nie geübt' : t.share !== null ? `zuletzt ${Math.round(t.share * 100)} %` : null
+    ].filter(Boolean).join(' · ');
+
   async function loadPlan() {
     try {
       const [p, pr, runs] = await Promise.all([
@@ -62,6 +96,7 @@
   onMount(() => {
     void loadDaily();
     void loadPlan();
+    void loadTraining();
   });
 </script>
 
@@ -130,6 +165,30 @@
   {#if focus}
     <a class="btn block" href="/run?subject={focus.subject_id}">Fach üben: {focus.subject_name}</a>
   {/if}
+  {#if training.length}
+    <section class="card training" aria-labelledby="training-title">
+      <h2 id="training-title">Prüfungstraining</h2>
+      <ul>
+        {#each training as t (t.subject_id)}
+          <li>
+            <div class="row">
+              <div class="what">
+                <strong>{t.task_title}</strong>
+                <span class="muted">{trainingFacts(t)}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Üben: {t.task_title} ({t.subject_name})"
+                disabled={picking !== null}
+                onclick={() => practise(t)}>{picking === t.subject_id ? 'Wird geöffnet …' : 'Üben'}</button
+              >
+            </div>
+            {#if trainingErrors[t.subject_id]}<p class="error" role="alert">{trainingErrors[t.subject_id]}</p>{/if}
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
   {#if error}<p class="error">{error}</p>{/if}
 
   {#if next}
@@ -153,6 +212,7 @@
     <div class="card spend">
       <p class="muted">Bewertung heute: {euro(grading)} von {euro(costs.cap_today)} $</p>
       {#if generation > 0}<p class="muted">Erzeugung heute: {euro(generation)} $</p>{/if}
+      {#if examSpend > 0}<p class="muted">Prüfungstraining heute: {euro(examSpend)} von {euro(costs.exam_budget_today)} $</p>{/if}
     </div>
   {/if}
 </div>
@@ -171,6 +231,12 @@
   .banner ul { list-style: none; padding: 0; margin: 0 0 0.25rem; display: grid; gap: 0.35rem; }
   .open-runs ul { list-style: none; padding: 0; display: grid; gap: 0.75rem; }
   .open-runs li { display: grid; gap: 0.25rem; }
+  .training ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
+  .training li + li { border-top: 1px solid var(--surface0); padding-top: 0.75rem; }
+  .training .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+  .training .what { display: flex; flex-direction: column; gap: 0.1rem; flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+  .training button { min-height: 44px; padding: 0.4rem 1.25rem; }
+  .training .error { margin: 0.4rem 0 0; }
   .go { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
   .head h2 { margin: 0; }

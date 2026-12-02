@@ -9,7 +9,9 @@ const COSTS = {
   cap_today: 0.5,
   remaining_today: 0.4,
   generation_budget_today: 10,
-  generation_remaining_today: 9.75
+  generation_remaining_today: 9.75,
+  exam_budget_today: 2,
+  exam_remaining_today: 1.4
 };
 
 describe('costs page', () => {
@@ -31,5 +33,22 @@ describe('costs page', () => {
     expect(screen.getByText(/Tageslimit/).parentElement).toHaveTextContent('0,40 $');
     expect(screen.getByText(/Erzeugungsbudget/).parentElement).toHaveTextContent('10,00 $');
     expect(screen.getByText(/Erzeugungsbudget/).parentElement).toHaveTextContent('9,75 $');
+  });
+
+  it('shows exam training spend and its daily budget', async () => {
+    mockApi({
+      'GET /api/costs': {
+        ...COSTS,
+        today: { total: 1.15, by_feature: { ...COSTS.today.by_feature, exam: 0.6, exam_build: 0.2 } }
+      }
+    });
+    render(Page);
+    const today = await screen.findByRole('region', { name: 'Heute' });
+    expect(within(today).getByText('Prüfungstraining (Bewertung)').nextElementSibling).toHaveTextContent('0,60 $');
+    expect(within(today).getByText('Prüfungstraining (Aufgaben)').nextElementSibling).toHaveTextContent('0,20 $');
+    const month = screen.getByRole('region', { name: 'Dieser Monat' });
+    expect(within(month).getByText('Prüfungstraining (Bewertung)').nextElementSibling).toHaveTextContent('0,00 $');
+    const budget = screen.getByText('Budget für Prüfungstraining heute: 2,00 $');
+    expect(budget.parentElement).toHaveTextContent('Noch frei: 1,40 $');
   });
 });

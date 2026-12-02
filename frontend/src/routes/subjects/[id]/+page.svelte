@@ -3,8 +3,21 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { api, errorText, SessionExpiredError } from '#lib/api/client.ts';
-  import type { Attempt, AttemptStatus, CurrentRun, MockExam, MockSummary, Module, Plan, Progress, Subject } from '#lib/api/models.ts';
+  import type {
+    Attempt,
+    AttemptStatus,
+    CurrentRun,
+    MockExam,
+    MockSummary,
+    Module,
+    Plan,
+    PracticeExamSummary,
+    Progress,
+    Subject
+  } from '#lib/api/models.ts';
+  import { points } from '#lib/format.ts';
   import { deDate, deDateTime, today } from '#lib/dates.ts';
+  import BlueprintCard from '#lib/components/BlueprintCard.svelte';
   import PlanEntryCard from '#lib/components/PlanEntryCard.svelte';
   import ProgressBars from '#lib/components/ProgressBars.svelte';
   import SubjectSettings from '#lib/components/SubjectSettings.svelte';
@@ -27,6 +40,7 @@
   let runOpen = $state(false);
   let mocks = $state<MockSummary[]>([]);
   let openMock = $state<MockExam | null>(null);
+  let exams = $state<PracticeExamSummary[]>([]);
   let error = $state('');
   let mockError = $state('');
   let busy = $state(false);
@@ -38,20 +52,22 @@
   const onCard = $derived(subject && entry?.state === 'needs_result' ? attemptFor(subject, entry)?.id : undefined);
   const missingResult = (a: Attempt) => a.status === 'registered' && a.sitting < day;
   const pct = (n: number) => Math.round(n * 100);
+  const openExamId = $derived(exams.find((e) => e.finished_at === null)?.id ?? null);
 
   async function load() {
     try {
-      const [s, p, pr, m, current, history] = await Promise.all([
+      const [s, p, pr, m, current, history, practiced] = await Promise.all([
         api.get<Subject>(`/api/subjects/${id}`),
         api.get<Plan>('/api/plan'),
         api.get<Progress>('/api/progress'),
         api.get<Module[]>('/api/modules'),
         api.get<CurrentRun>(`/api/runs/current?subject_id=${id}`),
-        api.get<MockSummary[]>(`/api/subjects/${id}/mocks`)
+        api.get<MockSummary[]>(`/api/subjects/${id}/mocks`),
+        api.get<PracticeExamSummary[]>(`/api/subjects/${id}/practice-exams`)
       ]);
       const unfinished = history.find((h) => h.finished_at === null);
       openMock = unfinished ? await api.get<MockExam>(`/api/mock/${unfinished.id}`) : null;
-      [subject, plan, progress, modules, mocks] = [s, p, pr, m, history];
+      [subject, plan, progress, modules, mocks, exams] = [s, p, pr, m, history, practiced];
       runOpen = current.run !== null && current.run.entries.length > 0;
     } catch (e) {
       if (!(e instanceof SessionExpiredError)) error = errorText(e);
@@ -107,16 +123,18 @@
       {/if}
       {#if openMock}
         <a class="btn block" href="/mock/{openMock.id}">
-          {openMock.finishing ? 'Auswertung abschließen' : openMock.expired ? 'Abgelaufen – Auswertung abschließen' : 'Bosskampf fortsetzen'}
+          {openMock.finishing ? 'Auswertung abschließen' : openMock.expired ? 'Abgelaufen – Auswertung abschließen' : 'Fragen-Test fortsetzen'}
         </a>
       {:else if subject.unlocked}
-        <button type="button" class="block" disabled={busy} onclick={mock}>Bosskampf</button>
-        <p class="muted">Probeprüfung über {subject.duration_minutes} Minuten, Auswertung erst am Ende, bestanden ab {subject.pass_mark} %.</p>
+        <button type="button" class="block" disabled={busy} onclick={mock}>Fragen-Test</button>
+        <p class="muted">Test mit Fragen aus dem Fach über {subject.duration_minutes} Minuten, Auswertung erst am Ende, bestanden ab {subject.pass_mark} %.</p>
       {:else}
-        <p class="muted">Der Bosskampf öffnet bei 80 % eingeführter Kapitel (jetzt {pct(subject.introduced_share)} %).</p>
+        <p class="muted">Der Fragen-Test öffnet bei 80 % eingeführter Kapitel (jetzt {pct(subject.introduced_share)} %).</p>
       {/if}
       {#if mockError}<p class="error" role="alert">{mockError}</p>{/if}
     </section>
+
+    <BlueprintCard subjectId={id} {openExamId} />
 
     {#if entry}
       <PlanEntryCard {entry} {subject} today={day} onchange={load} />
@@ -168,7 +186,7 @@
 
     {#if mocks.length}
       <section class="card" aria-labelledby="mocks-title">
-        <h2 id="mocks-title">Bosskämpfe</h2>
+        <h2 id="mocks-title">Fragen-Tests</h2>
         <ul class="plain rows">
           {#each mocks as m (m.id)}
             <li>
@@ -179,6 +197,29 @@
                 {#if m.score !== null}<span class="score">{m.score} %</span>{/if}
                 {#if m.passed !== null}
                   <span class="chip" class:passed={m.passed} class:failed={!m.passed}>{m.passed ? 'Bestanden' : 'Nicht bestanden'}</span>
+                {/if}
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
+    {#if exams.length}
+      <section class="card" aria-labelledby="exams-title">
+        <h2 id="exams-title">Probeklausuren</h2>
+        <ul class="plain rows">
+          {#each exams as e (e.id)}
+            <li>
+              <a class="item date" href="/exam/{e.id}">{deDateTime(e.started_at)}</a>
+              {#if e.finished_at === null}
+                <span class="muted">läuft</span>
+              {:else if e.points === null || e.max_points === null}
+                <span class="muted">wird bewertet</span>
+              {:else}
+                <span class="score">{points(e.points)} / {points(e.max_points)} Punkte</span>
+                {#if e.passed !== null}
+                  <span class="chip" class:passed={e.passed} class:failed={!e.passed}>{e.passed ? 'Bestanden' : 'Nicht bestanden'}</span>
                 {/if}
               {/if}
             </li>

@@ -7,7 +7,8 @@ all generated content are German. A weekly study time (default 6 hours over 4 da
 daily target of new items and the planner's pace until there is enough history.
 
 - `backend/`: FastAPI, SQLAlchemy, Alembic, PostgreSQL. A worker inside the API process
-  drives generation and verification through the Message Batches API.
+  drives generation and verification through the Message Batches API. Exam practice runs in
+  two loops of its own (building and grading) with direct streamed calls.
 - `frontend/`: SvelteKit (static adapter), served by nginx.
 - `helm/studyrun/`: Helm chart for both images plus a migration hook.
 
@@ -30,6 +31,16 @@ end and, if not, how many hours a week would make it fit. The
 daily run brings in new items in the plan's order, and a subject's mock exam opens once 80 %
 of its chapters are introduced. The JSON of a real exam plan stays out of git like the
 booklets.
+
+Per subject you can upload a sample exam and its marking guide. Claude reads the exam's
+structure from them: duration, tasks, points, alternatives and marking criteria. "Aufgabe
+üben" hands out the sample's own task first and then original variants Claude writes from
+the subject's booklets, kept one per task in stock for subjects in use. Answers are typed,
+corrected line by line (error texts) or photographed by hand, and Claude grades them against
+the criteria with points, marked errors, a transcript of the photos and the expected
+solution. A practice exam runs the whole exam against the clock and the pass mark, and the
+home page recommends the task to practise next. Sample exams, marking guides and answers stay
+in the database and never go into git.
 
 ## Local development
 
@@ -83,9 +94,10 @@ All settings are environment variables with the prefix `STUDYRUN_`.
 | `STUDYRUN_WORKER_ENABLED` | `true` | Run the generation worker in the API process |
 | `STUDYRUN_MODEL_GENERATE` | `claude-opus-5-5` | Model for item generation |
 | `STUDYRUN_MODEL_VERIFY` | `claude-sonnet-5-5` | Model for item verification |
-| `STUDYRUN_MODEL_GRADE` | `claude-opus-5-5` | Model for grading answers |
-| `STUDYRUN_DAILY_AI_CAP_USD` | `0.50` | Daily spend cap for grading |
-| `STUDYRUN_GENERATION_DAILY_BUDGET_USD` | `10.00` | Daily spend cap for generation and verification |
+| `STUDYRUN_MODEL_GRADE` | `claude-opus-5-5` | Model for grading answers, and for reading sample exams and writing exam task variants |
+| `STUDYRUN_DAILY_AI_CAP_USD` | `0.50` | Daily spend cap for grading question answers |
+| `STUDYRUN_DAILY_EXAM_CAP_USD` | `2.00` | Daily spend cap for grading exam practice answers |
+| `STUDYRUN_GENERATION_DAILY_BUDGET_USD` | `10.00` | Daily spend cap for generation and verification, including reading sample exams and writing exam task variants |
 | `STUDYRUN_GENERATION_CONFIRM_USD` | `5.00` | Estimated cost above which generation needs confirmation |
 | `STUDYRUN_GENERATION_ESTIMATE_USD_PER_PAGE` | `0.025` | Cost estimate per booklet page |
 | `STUDYRUN_GENERATION_MAX_IN_FLIGHT` | `3` | Chapters with an open batch at once |
@@ -97,6 +109,11 @@ All settings are environment variables with the prefix `STUDYRUN_`.
 | `STUDYRUN_MAX_CHAPTER_PAGES` | `40` | Chapters longer than this are split into windows |
 | `STUDYRUN_CHAPTER_WINDOW_PAGES` | `15` | Window size for split chapters |
 | `STUDYRUN_UPLOAD_MAX_BYTES` | `52428800` | Largest accepted upload (50 MiB) |
+| `STUDYRUN_EXAM_UPLOAD_MAX_BYTES` | `10485760` | Largest sample exam or marking guide PDF (10 MiB) |
+| `STUDYRUN_EXAM_MAX_PAGES` | `100` | Most pages of sample exam and marking guide together |
+| `STUDYRUN_ANSWER_MAX_PAGES` | `10` | Most photographed pages per exam answer |
+| `STUDYRUN_ANSWER_IMAGE_MAX_BYTES` | `3145728` | Largest photographed page (3 MiB) |
+| `STUDYRUN_ANSWER_TOTAL_MAX_BYTES` | `20971520` | Largest total of an answer's photos (20 MiB); the API takes at most 32 MB per request |
 
 `STUDYRUN_WEEKLY_GOAL_DAYS` and `STUDYRUN_STUDY_MINUTES_PER_WEEK` only seed the preferences
 row the first time it is needed. After that, the weekly study time and study days set on

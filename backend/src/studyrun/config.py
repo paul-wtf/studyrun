@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     model_grade: str = "claude-opus-5-5"
 
     daily_ai_cap_usd: float = Field(default=0.50, ge=0)
+    daily_exam_cap_usd: float = Field(default=2.00, ge=0)
     generation_daily_budget_usd: float = Field(default=10.00, ge=0)
     generation_confirm_usd: float = Field(default=5.00, ge=0)
     generation_estimate_usd_per_page: float = Field(default=0.025, ge=0)
@@ -64,3 +65,11 @@ class Settings(BaseSettings):
     chapter_window_pages: int = Field(default=15, ge=1)
 
     upload_max_bytes: int = Field(default=50 * 1024 * 1024, ge=1)
+    # Both documents travel base64-encoded in one request, which the API caps at 32 MB
+    # and 100 PDF pages.
+    exam_upload_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1)
+    exam_max_pages: int = Field(default=100, ge=1)
+    answer_image_max_bytes: int = Field(default=3 * 1024 * 1024, ge=1)
+    # The pages go base64-encoded into one grading request, which the API caps at 32 MB.
+    answer_total_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1)
+    answer_max_pages: int = Field(default=10, ge=1)
