@@ -2,6 +2,24 @@ apiVersion: v1
 entries:
   studyrun:
   - apiVersion: v2
+    appVersion: 0.6.0
+    created: "2026-12-02T06:14:31.349642667Z"
+    description: Single-user study app that turns course booklets into spaced-repetition
+      runs
+    digest: 645f2fcba8df6e9307bcc44ff98b31bdbeebeb1bc3fb58cab04e51a169bf5f00
+    home: https://github.com/paul-wtf/studyrun
+    keywords:
+    - study
+    - spaced-repetition
+    - self-hosted
+    name: studyrun
+    sources:
+    - https://github.com/paul-wtf/studyrun
+    type: application
+    urls:
+    - https://github.com/paul-wtf/studyrun/releases/download/studyrun-0.6.0/studyrun-0.6.0.tgz
+    version: 0.6.0
+  - apiVersion: v2
     appVersion: 0.5.0
     created: "2026-12-01T07:52:05.195439236Z"
     description: Single-user study app that turns course booklets into spaced-repetition
@@ -109,4 +127,4 @@ entries:
     urls:
     - https://github.com/paul-wtf/studyrun/releases/download/studyrun-0.1.0/studyrun-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-01T07:52:05.19546811Z"
+generated: "2026-12-02T06:14:31.349667353Z"
