@@ -1,5 +1,5 @@
-FROM python:3.12-slim-bookworm AS build
-COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /uvx /bin/
+FROM python:3.15-slim-bookworm AS build
+COPY --from=ghcr.io/astral-sh/uv:0.14 /uv /uvx /bin/
 WORKDIR /app
 # A uv-managed interpreter would live outside /app/.venv and turn into a dangling
 # symlink when the venv is copied to the runtime stage.
@@ -12,7 +12,7 @@ RUN uv sync --locked --no-dev --no-install-project --no-editable
 COPY src ./src
 RUN uv sync --locked --no-dev --no-editable
 
-FROM python:3.12-slim-bookworm
+FROM python:3.15-slim-bookworm
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:$PATH"
