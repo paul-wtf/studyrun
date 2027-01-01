@@ -196,7 +196,7 @@ importers:
     dependencies:
       '@fontsource-variable/jetbrains-mono':
         specifier: ^6.0.0
-        version: 6.0.2
+        version: 6.0.3
     devDependencies:
       '@sveltejs/adapter-static':
         specifier: ^4.0.1
@@ -270,8 +270,8 @@ packages:
       '@noble/hashes':
         optional: true
 
-  '@fontsource-variable/jetbrains-mono@6.0.2':
-    resolution: {integrity: sha512-ZtMKYw/1Ls+hGmccjoLraPvM+sYCSMZx5A57ULC6aQJ+ppp1QWZGbas/7rz6a9FOJb6f/FvQBf3rKf/N90eWxw==}
+  '@fontsource-variable/jetbrains-mono@6.0.3':
+    resolution: {integrity: sha512-XZiuWH+HXF2s0GmKXoNvMbKD7bMDPa027GpRsRdb6oly4OrgXtQ8lx0D0vXd8JGXi6jEZwIUTDYZsYE142bIkQ==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1141,7 +1141,7 @@ snapshots:
 
   '@exodus/bytes@1.16.0': {}
 
-  '@fontsource-variable/jetbrains-mono@6.0.2': {}
+  '@fontsource-variable/jetbrains-mono@6.0.3': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
